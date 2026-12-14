@@ -1,0 +1,143 @@
+package app.procwatch.backend
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.ServiceConnection
+import android.content.pm.PackageManager
+import android.os.IBinder
+import android.os.RemoteException
+import android.util.Log
+import app.procwatch.BuildConfig
+import app.procwatch.IProcService
+import app.procwatch.core.model.RawSnapshot
+import app.procwatch.ipc.ProcService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import rikka.shizuku.Shizuku
+
+sealed interface ShizukuStatus {
+    data object NotInstalled : ShizukuStatus
+    data object NotRunning : ShizukuStatus
+    data object NeedsPermission : ShizukuStatus
+    /** The user chose "Deny" (don't ask again); it must be allowed from inside Shizuku. */
+    data object PermissionDenied : ShizukuStatus
+    data object TooOld : ShizukuStatus
+    data object Connecting : ShizukuStatus
+    data object Ready : ShizukuStatus
+    data class Failed(val message: String) : ShizukuStatus
+}
+
+/**
+ * Tracks Shizuku's state and binds [ProcService] inside it once we have permission.
+ * All Shizuku callbacks arrive on the main thread.
+ */
+class ShizukuBackend(private val context: Context) {
+    private val _status = MutableStateFlow<ShizukuStatus>(ShizukuStatus.NotRunning)
+    val status: StateFlow<ShizukuStatus> = _status.asStateFlow()
+
+    @Volatile private var service: IProcService? = null
+    private var bindRequested = false
+
+    private val serviceArgs = Shizuku.UserServiceArgs(ComponentName(BuildConfig.APPLICATION_ID, ProcService::class.java.name))
+        .daemon(false) // stop the service when this app's process dies
+        .processNameSuffix("procsvc")
+        .debuggable(BuildConfig.DEBUG)
+        .version(BuildConfig.VERSION_CODE)
+
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            if (binder == null || !binder.pingBinder()) {
+                _status.value = ShizukuStatus.Failed("The monitoring service did not start.")
+                bindRequested = false
+                return
+            }
+            service = IProcService.Stub.asInterface(binder)
+            _status.value = ShizukuStatus.Ready
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            service = null
+            bindRequested = false
+            refresh()
+        }
+    }
+
+    fun start() {
+        Shizuku.addBinderReceivedListenerSticky { refresh() }
+        Shizuku.addBinderDeadListener {
+            service = null
+            bindRequested = false
+            refresh()
+        }
+        Shizuku.addRequestPermissionResultListener { _, _ -> refresh() }
+        refresh()
+    }
+
+    /** Re-evaluates the state; safe to call often (e.g. every time the screen resumes). */
+    fun refresh() {
+        if (!Shizuku.pingBinder()) {
+            service = null
+            bindRequested = false
+            _status.value = if (isShizukuInstalled()) ShizukuStatus.NotRunning else ShizukuStatus.NotInstalled
+            return
+        }
+        if (Shizuku.isPreV11()) {
+            _status.value = ShizukuStatus.TooOld
+            return
+        }
+        if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+            _status.value = if (Shizuku.shouldShowRequestPermissionRationale()) {
+                ShizukuStatus.PermissionDenied
+            } else {
+                ShizukuStatus.NeedsPermission
+            }
+            return
+        }
+        if (service != null) {
+            _status.value = ShizukuStatus.Ready
+            return
+        }
+        if (!bindRequested) {
+            bindRequested = true
+            _status.value = ShizukuStatus.Connecting
+            try {
+                Shizuku.bindUserService(serviceArgs, connection)
+            } catch (t: Throwable) {
+                Log.e(TAG, "bindUserService failed", t)
+                bindRequested = false
+                _status.value = ShizukuStatus.Failed(t.message ?: t.javaClass.simpleName)
+            }
+        }
+    }
+
+    fun requestPermission() {
+        if (Shizuku.pingBinder()) Shizuku.requestPermission(PERMISSION_REQUEST_CODE)
+    }
+
+    /** Reads one snapshot of every process, or null if the service is gone. */
+    suspend fun snapshot(): RawSnapshot? = withContext(Dispatchers.IO) {
+        val s = service ?: return@withContext null
+        try {
+            s.snapshot().snapshot
+        } catch (e: RemoteException) {
+            Log.w(TAG, "snapshot failed", e)
+            null
+        }
+    }
+
+    private fun isShizukuInstalled(): Boolean = try {
+        context.packageManager.getPackageInfo(SHIZUKU_PACKAGE, 0)
+        true
+    } catch (_: PackageManager.NameNotFoundException) {
+        false
+    }
+
+    companion object {
+        const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
+        private const val PERMISSION_REQUEST_CODE = 1
+        private const val TAG = "ShizukuBackend"
+    }
+}

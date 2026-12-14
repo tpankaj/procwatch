@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Simple adaptive-style icon: a CPU-meter bar chart on a teal circle. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#00695C" android:pathData="M54,4a50,50 0,1 1,0 100a50,50 0,1 1,0 -100z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M30,64h10v16h-10z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M46,48h10v32h-10z" />
+    <path android:fillColor="#B2DFDB" android:pathData="M62,32h10v48h-10z" />
+</vector>
