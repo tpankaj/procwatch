@@ -11,6 +11,8 @@ data class Settings(
     val hideIdle: Boolean = true,
     /** Ask before stopping apps you installed (system apps always ask). */
     val confirmKillable: Boolean = true,
+    /** Show PSS (measured every 30 s with dumpsys meminfo) instead of RSS in the list. */
+    val usePss: Boolean = false,
 )
 
 /** Small key-value settings in SharedPreferences, exposed as a StateFlow. */
@@ -23,6 +25,7 @@ class SettingsStore(context: Context) {
         neverKill = prefs.getStringSet(KEY_NEVER_KILL, emptySet())!!.toSet(),
         hideIdle = prefs.getBoolean(KEY_HIDE_IDLE, true),
         confirmKillable = prefs.getBoolean(KEY_CONFIRM, true),
+        usePss = prefs.getBoolean(KEY_USE_PSS, false),
     )
 
     @Synchronized
@@ -32,6 +35,7 @@ class SettingsStore(context: Context) {
             putStringSet(KEY_NEVER_KILL, s.neverKill)
             putBoolean(KEY_HIDE_IDLE, s.hideIdle)
             putBoolean(KEY_CONFIRM, s.confirmKillable)
+            putBoolean(KEY_USE_PSS, s.usePss)
         }
         _settings.value = s
     }
@@ -40,5 +44,6 @@ class SettingsStore(context: Context) {
         const val KEY_NEVER_KILL = "never_kill"
         const val KEY_HIDE_IDLE = "hide_idle"
         const val KEY_CONFIRM = "confirm_killable"
+        const val KEY_USE_PSS = "use_pss"
     }
 }

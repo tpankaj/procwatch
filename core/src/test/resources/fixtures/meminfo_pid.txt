@@ -1,0 +1,27 @@
+Applications Memory Usage (in Kilobytes):
+Uptime: 123456789 Realtime: 234567890
+
+** MEMINFO in pid 4321 [com.instagram.android] **
+                   Pss  Private  Private  SwapPss      Rss     Heap     Heap     Heap
+                 Total    Dirty    Clean    Dirty    Total     Size    Alloc     Free
+                ------   ------   ------   ------   ------   ------   ------   ------
+  Native Heap    45000    44900        0      120    46000    60000    52000     8000
+  Dalvik Heap    30000    29800        0       40    31000    40000    35000     5000
+        TOTAL   180000   120000    30000      500   260000   100000    87000    13000
+
+ App Summary
+                       Pss(KB)                        Rss(KB)
+                        ------                         ------
+           Java Heap:    32000                          40000
+         Native Heap:    44900                          46000
+                Code:    40000                          90000
+               Stack:     1500                           1500
+            Graphics:    25000                          25000
+       Private Other:     8000
+              System:    28600
+             Unknown:                                    5000
+
+           TOTAL PSS:   180000            TOTAL RSS:   260000       TOTAL SWAP PSS:      500
+
+ Objects
+               Views:      500         ViewRootImpl:        2

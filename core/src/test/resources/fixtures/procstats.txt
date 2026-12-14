@@ -1,0 +1,34 @@
+AGGREGATED OVER LAST 24 HOURS:
+System memory usage:
+     Persist: 1.2GB-1.3GB-1.4GB/1.0GB-1.1GB-1.2GB/2.0GB-2.1GB-2.2GB over 96
+         Top: 300MB-400MB-500MB/250MB-350MB-450MB/600MB-700MB-800MB over 40
+
+Per-Package Stats:
+  * com.google.android.gms / u0a127 / v244435038:
+      * com.google.android.gms.persistent / u0a127 / v244435038:
+               TOTAL: 100% (98MB-110MB-131MB/71MB-80MB-95MB/260MB-280MB-300MB over 96)
+          Persistent: 100% (98MB-110MB-131MB/71MB-80MB-95MB/260MB-280MB-300MB over 96)
+      * com.google.android.gms / u0a127 / v244435038:
+               TOTAL: 50% (40MB-60MB-80MB/30MB-40MB-60MB/150MB-170MB-200MB over 50)
+                 Top: 1.5%
+              Imp Bg: 10% (40MB-50MB-60MB/30MB-35MB-40MB/150MB-160MB-170MB over 8)
+             Service: 40% (40MB-55MB-80MB/30MB-40MB-60MB/150MB-170MB-200MB over 42)
+      * Svc com.google.android.gms.chimera.PersistentApiService:
+        Process: com.google.android.gms.persistent
+                Running count 1 / time 100%
+                Bound count 3 / time 100%
+  * com.instagram.android / u0a250 / v1234:
+      * com.instagram.android / u0a250 / v1234:
+               TOTAL: 8.5% (150MB-220MB-310MB/120MB-180MB-260MB/300MB-380MB-450MB over 12)
+                 Top: 3.0% (200MB-250MB-310MB/170MB-200MB-260MB/350MB-400MB-450MB over 4)
+            (Cached): 5.5%
+      * com.instagram.android:mqtt / u0a250 / v1234:
+               TOTAL: 40%
+            (Cached): 40%
+  * com.android.settings / 1000 / v34:
+      * com.android.settings / 1000 / v34:
+               TOTAL: 2.0% (1.1GB-1.2GB-1.5GB/50MB-60MB-70MB over 2)
+
+Summary:
+  * com.google.android.gms.persistent / u0a127 / v244435038:
+           TOTAL: 100% (98MB-110MB-131MB/71MB-80MB-95MB/260MB-280MB-300MB over 96)

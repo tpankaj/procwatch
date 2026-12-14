@@ -19,6 +19,12 @@ import app.procwatch.core.kill.StopAction
 import app.procwatch.core.kill.StopOutcome
 import app.procwatch.core.kill.StopRecord
 import app.procwatch.core.model.SystemStats
+import app.procwatch.core.history.HistoryBuffer
+import app.procwatch.core.parse.MemoryBreakdown
+import app.procwatch.core.parse.MeminfoParser
+import app.procwatch.core.waste.WasteDetector
+import app.procwatch.core.waste.WasteReason
+import app.procwatch.core.waste.WasteThresholds
 import app.procwatch.core.model.TICKS_PER_SECOND
 import app.procwatch.data.RolesLoader
 import app.procwatch.data.Settings
@@ -58,6 +64,9 @@ data class GroupUi(
     val group: UsageGroup,
     val classification: Classification,
     val stop: StopRecord?,
+    /** PSS when measured (PSS mode), else RSS. */
+    val memoryKb: Long = group.rssKb,
+    val waste: List<WasteReason> = emptyList(),
 )
 
 /** One processed sample: device totals plus every group, before sorting/filtering. */
@@ -67,7 +76,24 @@ data class Measurement(
     val groups: List<GroupUi>,
     val processCount: Int,
     val isFirst: Boolean,
-)
+    val timeMs: Long,
+    /** pid -> PSS kB, when PSS mode is on and a measurement is available. */
+    val pssByPid: Map<Int, Long>,
+) {
+    val usingPss: Boolean get() = pssByPid.isNotEmpty()
+    fun memoryOf(pid: Int, rssKb: Long): Long = pssByPid[pid] ?: rssKb
+    fun find(key: String): GroupUi? = groups.firstOrNull { it.group.key == key }
+}
+
+enum class Tab { OVERVIEW, PROCESSES, HISTORY }
+
+/** PSS breakdown of an app's processes, measured on demand for the detail screen. */
+sealed interface DetailMemory {
+    data object Idle : DetailMemory
+    data object Loading : DetailMemory
+    data class Done(val breakdown: MemoryBreakdown, val processes: Int) : DetailMemory
+    data class Failed(val message: String) : DetailMemory
+}
 
 data class MonitorUi(
     val measurement: Measurement?,
@@ -97,6 +123,19 @@ class MonitorViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _messages = Channel<String>(Channel.BUFFERED)
     val messages: Flow<String> = _messages.receiveAsFlow()
+
+    private val _tab = MutableStateFlow(Tab.OVERVIEW)
+    val tab: StateFlow<Tab> = _tab
+    private val _detailKey = MutableStateFlow<String?>(null)
+    val detailKey: StateFlow<String?> = _detailKey
+    private val _detailMemory = MutableStateFlow<DetailMemory>(DetailMemory.Idle)
+    val detailMemory: StateFlow<DetailMemory> = _detailMemory
+
+    val history = HistoryBuffer()
+    private val thresholds = WasteThresholds()
+    @Volatile private var pssByPid: Map<Int, Long> = emptyMap()
+    @Volatile private var pssMeasuredAt = 0L
+    @Volatile private var pssLoading = false
 
     @Volatile private var roles: DeviceRoles = DeviceRoles(self = app.packageName)
     private val killTracker = KillTracker()
@@ -133,11 +172,30 @@ class MonitorViewModel(app: Application) : AndroidViewModel(app) {
         while (true) {
             val raw = backend.snapshot()
             if (raw != null) {
+                val now = SystemClock.elapsedRealtime()
                 val sample = tracker.update(raw)
                 val groups = Aggregator.group(sample.processes, packages)
                 val changes = synchronized(killTracker) { killTracker.update(groups) }
                 changes.forEach { report(it) }
-                emit(Measurement(sample.system, sample.deviceCpuPercent, decorate(groups), raw.processes.size, sample.isFirst))
+                maybeMeasurePss(now)
+                val pss = if (settings.value.usePss) pssByPid else emptyMap()
+                val memOf = { g: UsageGroup -> g.processes.sumOf { pss[it.process.pid] ?: it.process.rssKb } }
+                if (!sample.isFirst) {
+                    history.add(
+                        now,
+                        sample.deviceCpuPercent ?: 0.0,
+                        sample.system.memTotalKb - sample.system.memAvailableKb,
+                        groups.associate { it.key to (it.cpuPercent to memOf(it)) },
+                    )
+                }
+                val stops = synchronized(killTracker) { killTracker.all.toMap() }
+                val waste = WasteDetector.detect(groups, memOf, history, stops, sample.system, now, thresholds)
+                emit(
+                    Measurement(
+                        sample.system, sample.deviceCpuPercent, decorate(groups, stops, memOf, waste),
+                        raw.processes.size, sample.isFirst, now, pss,
+                    ),
+                )
             }
             // Take the second sample quickly so CPU % appears without a long wait.
             delay(if (first) FIRST_INTERVAL_MS else INTERVAL_MS)
@@ -145,16 +203,39 @@ class MonitorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }.flowOn(Dispatchers.Default)
 
-    private fun decorate(groups: List<UsageGroup>): List<GroupUi> {
+    private fun decorate(
+        groups: List<UsageGroup>,
+        stops: Map<String, StopRecord>,
+        memOf: (UsageGroup) -> Long,
+        waste: Map<String, List<WasteReason>>,
+    ): List<GroupUi> {
         val neverKill = settings.value.neverKill
-        val stops = synchronized(killTracker) { killTracker.all.toMap() }
         return groups.map { g ->
             val facts = g.packageName?.let(packages::facts)
             GroupUi(
                 group = g,
                 classification = EssentialClassifier.classify(g.kind, facts, g.state, roles, neverKill),
                 stop = g.packageName?.let(stops::get),
+                memoryKb = memOf(g),
+                waste = waste[g.key] ?: emptyList(),
             )
+        }
+    }
+
+    /** In PSS mode, refreshes the pid -> PSS map every 30 s without holding up sampling. */
+    private fun maybeMeasurePss(now: Long) {
+        if (!settings.value.usePss || pssLoading || now - pssMeasuredAt < PSS_INTERVAL_MS) return
+        pssLoading = true
+        viewModelScope.launch {
+            try {
+                backend.dumpsys("meminfo")?.let { text ->
+                    val parsed = withContext(Dispatchers.Default) { MeminfoParser.parsePssByProcess(text) }
+                    if (parsed.isNotEmpty()) pssByPid = parsed
+                }
+            } finally {
+                pssMeasuredAt = SystemClock.elapsedRealtime()
+                pssLoading = false
+            }
         }
     }
 
@@ -187,8 +268,8 @@ class MonitorViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun sort(groups: List<GroupUi>, sort: SortBy): List<GroupUi> = groups.sortedWith(
         when (sort) {
-            SortBy.CPU -> compareByDescending<GroupUi> { it.group.cpuPercent }.thenByDescending { it.group.rssKb }
-            SortBy.MEMORY -> compareByDescending { it.group.rssKb }
+            SortBy.CPU -> compareByDescending<GroupUi> { it.group.cpuPercent }.thenByDescending { it.memoryKb }
+            SortBy.MEMORY -> compareByDescending { it.memoryKb }
             SortBy.NAME -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.group.label }
         },
     )
@@ -240,6 +321,38 @@ class MonitorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun selectTab(tab: Tab) {
+        _tab.value = tab
+    }
+
+    fun openDetail(key: String) {
+        if (_detailKey.value != key) _detailMemory.value = DetailMemory.Idle
+        _detailKey.value = key
+    }
+
+    fun closeDetail() {
+        _detailKey.value = null
+    }
+
+    /** Measures PSS of each process of [group] with `dumpsys meminfo <pid>` (up to 10 processes). */
+    fun measureDetailMemory(group: UsageGroup) {
+        _detailMemory.value = DetailMemory.Loading
+        viewModelScope.launch {
+            val pids = group.processes.filterNot { it.process.isKernelThread }.map { it.process.pid }.take(10)
+            var total = MemoryBreakdown()
+            var measured = 0
+            for (pid in pids) {
+                val text = backend.dumpsys("meminfo", pid.toString()) ?: continue
+                MeminfoParser.parseAppSummary(text)?.let { total += it; measured++ }
+            }
+            _detailMemory.value = if (measured > 0) {
+                DetailMemory.Done(total, measured)
+            } else {
+                DetailMemory.Failed("Android didn't report memory details for this app.")
+            }
+        }
+    }
+
     fun refreshShizuku() = backend.refresh()
     fun requestPermission() = backend.requestPermission()
 
@@ -252,5 +365,6 @@ class MonitorViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
         const val FIRST_INTERVAL_MS = 700L
         const val INTERVAL_MS = 2_000L
+        const val PSS_INTERVAL_MS = 30_000L
     }
 }

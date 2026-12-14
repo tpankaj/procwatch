@@ -14,4 +14,8 @@ interface IProcService {
     // Runs `am <verb> --user <userId> <packageName>`; verb is "force-stop" or "kill".
     // Returns null on success, otherwise the error output.
     String am(String verb, String packageName, int userId) = 3;
+
+    // Streams the output of `dumpsys <args>`; args[0] must be meminfo, batterystats or procstats.
+    // A pipe is used because these reports can be larger than a binder transaction allows.
+    ParcelFileDescriptor dumpsys(in String[] args) = 4;
 }

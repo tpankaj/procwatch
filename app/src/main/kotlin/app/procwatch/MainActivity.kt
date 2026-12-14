@@ -8,13 +8,15 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.procwatch.backend.ShizukuStatus
-import app.procwatch.ui.MonitorScreen
+import app.procwatch.ui.AppShell
+import app.procwatch.ui.HistoryViewModel
 import app.procwatch.ui.MonitorViewModel
 import app.procwatch.ui.SetupScreen
 import app.procwatch.ui.theme.ProcWatchTheme
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MonitorViewModel by viewModels()
+    private val historyViewModel: HistoryViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -23,7 +25,7 @@ class MainActivity : ComponentActivity() {
             ProcWatchTheme {
                 val status by viewModel.status.collectAsStateWithLifecycle()
                 if (status == ShizukuStatus.Ready) {
-                    MonitorScreen(viewModel)
+                    AppShell(viewModel, historyViewModel)
                 } else {
                     SetupScreen(
                         status = status,

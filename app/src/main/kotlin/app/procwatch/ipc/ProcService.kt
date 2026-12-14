@@ -1,9 +1,12 @@
 package app.procwatch.ipc
 
+import android.os.ParcelFileDescriptor
 import android.os.Process
 import app.procwatch.IProcService
 import app.procwatch.core.parse.ProcFsReader
+import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlin.system.exitProcess
 
 /**
@@ -39,7 +42,26 @@ class ProcService : IProcService.Stub() {
         }
     }
 
+    override fun dumpsys(args: Array<String>): ParcelFileDescriptor {
+        require(args.isNotEmpty() && args[0] in DUMPSYS_SERVICES) { "dumpsys service not allowed" }
+        require(args.all { DUMPSYS_ARG.matches(it) }) { "bad dumpsys argument" }
+        val process = ProcessBuilder(listOf("/system/bin/dumpsys") + args).redirectErrorStream(true).start()
+        val (read, write) = ParcelFileDescriptor.createPipe()
+        thread(name = "dumpsys-${args[0]}", isDaemon = true) {
+            try {
+                ParcelFileDescriptor.AutoCloseOutputStream(write).use { out -> process.inputStream.copyTo(out) }
+            } catch (_: IOException) {
+                // The reader went away (e.g. the screen closed); nothing to do.
+            } finally {
+                process.destroy()
+            }
+        }
+        return read
+    }
+
     private companion object {
+        val DUMPSYS_SERVICES = setOf("meminfo", "batterystats", "procstats")
+        val DUMPSYS_ARG = Regex("^[A-Za-z0-9_.:-]+$")
         val PACKAGE_NAME = Regex("^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)*$")
     }
 }

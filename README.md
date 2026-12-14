@@ -23,6 +23,16 @@ Phase 2 (stopping apps) is done:
   be stopped; Google Play services, other system apps and anything on screen or playing need a confirmation
 - Your own "Never kill" list
 
+Phase 3 (detail and history) is done:
+- **Overview** tab: CPU and RAM charts (last 15 min while open), apps that need attention, top CPU and
+  memory users
+- **Wasteful apps** are flagged: ≥5% CPU on average in the background over 2 minutes, starting again by
+  themselves after being stopped twice, or holding ≥500 MB while the phone is low on memory
+- **History** tab: CPU time per app since the last full charge (`dumpsys batterystats -c`) and average /
+  peak memory over the last 3, 12 or 24 h (`dumpsys procstats`), including apps that aren't running
+- **App detail** screen: live numbers and charts, what Android recorded about the app, a PSS memory
+  breakdown (`dumpsys meminfo <pid>`), Stop / Force stop, its processes, and a link to Android's App info
+
 ## Install on the phone
 
 1. Install **Shizuku** from Google Play.

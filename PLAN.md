@@ -35,7 +35,7 @@ This is a personal, sideloaded app, so Play Store policy doesn't apply.
 - minSdk 34, targetSdk 36: built for this one phone, so no compatibility branches for older Android
 - Coroutines + `StateFlow`; simple MVVM (ViewModel → Repository → data source)
 - Shizuku: `dev.rikka.shizuku:api` + `dev.rikka.shizuku:provider`
-- Room for short-term history (last ~1 h of samples per app, for charts)
+- Short-term history (last 15 min of samples per app, for charts) kept in memory while the app is open; no database, since nothing is sampled in the background
 - Charts: a small custom Compose `Canvas` sparkline (no heavy chart library)
 - Gradle Kotlin DSL with a version catalog
 
@@ -158,7 +158,7 @@ procwatch/
 | **0. Skeleton** ✅ | Gradle project, Compose nav, theme, CI (`./gradlew test lint assembleDebug`) | Empty app runs on an emulator |
 | **1. Read-only monitor** ✅ (not yet run on a device) | Shizuku setup flow, `ProcService`, parsers, CPU math, app aggregation, Processes screen | Live per-app/per-process CPU & RSS list matches `adb shell top` within ~2 percentage points |
 | **2. Kill** ✅ (+ process-state labels and "Hide idle", moved up from Phase 3) | `EssentialClassifier`, Stop / Force stop, confirmation dialogs, "came back" detection, never-kill list | Protected apps can't be killed; killable ones stop and the result is shown |
-| **3. Detail & history** | PSS via dumpsys, batterystats CPU time, procstats RAM history, History screen, charts, Overview screen, wasteful highlighting | History tab ranks apps by CPU time since charge and avg/max RAM over 24 h; values match `dumpsys` on the phone |
+| **3. Detail & history** ✅ | PSS via dumpsys, batterystats CPU time, procstats RAM history, History screen, charts, Overview screen, wasteful highlighting | History tab ranks apps by CPU time since charge and avg/max RAM over 24 h; values match `dumpsys` on the phone |
 | **4. Polish** | Settings, fallback mode, Pixel protected-list check on the device | Works without Shizuku (degraded) |
 
 ## 11. Testing

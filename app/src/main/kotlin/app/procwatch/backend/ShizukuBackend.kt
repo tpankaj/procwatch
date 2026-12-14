@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.IBinder
+import android.os.ParcelFileDescriptor
 import android.os.RemoteException
 import android.util.Log
 import app.procwatch.BuildConfig
@@ -144,6 +145,22 @@ class ShizukuBackend(private val context: Context) {
         }
     }
 
+    /** Runs `dumpsys <args>` in the service and returns its output, or null if it failed. */
+    suspend fun dumpsys(vararg args: String): String? = withContext(Dispatchers.IO) {
+        val s = service ?: return@withContext null
+        try {
+            s.dumpsys(arrayOf(*args)).let { pfd ->
+                ParcelFileDescriptor.AutoCloseInputStream(pfd).use { input ->
+                    val bytes = input.readNBytes(MAX_DUMPSYS_BYTES)
+                    String(bytes, Charsets.UTF_8)
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "dumpsys ${args.joinToString(" ")} failed", e)
+            null
+        }
+    }
+
     private fun isShizukuInstalled(): Boolean = try {
         context.packageManager.getPackageInfo(SHIZUKU_PACKAGE, 0)
         true
@@ -155,5 +172,6 @@ class ShizukuBackend(private val context: Context) {
         const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
         private const val PERMISSION_REQUEST_CODE = 1
         private const val TAG = "ShizukuBackend"
+        private const val MAX_DUMPSYS_BYTES = 32 * 1024 * 1024
     }
 }

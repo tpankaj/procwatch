@@ -1,0 +1,16 @@
+Applications Memory Usage (in Kilobytes):
+Uptime: 123456789 Realtime: 234567890
+
+Total RSS by process:
+    512,000K: system (pid 1523)
+    300,000K: com.google.android.gms.persistent (pid 3012)
+
+Total PSS by process:
+    425,520K: system (pid 1523)
+    275,124K: com.google.android.gms.persistent (pid 3012)
+    198,331K: com.android.systemui (pid 2011 / activities)
+     12,345K: surfaceflinger (pid 789)
+
+Total PSS by OOM adjustment:
+    613,000K: Native
+     99,000K: surfaceflinger (pid 789)

@@ -27,6 +27,29 @@ object Format {
         }
     }
 
+    /** "45 s", "3 min", "1 h 05 min". */
+    fun seconds(s: Long): String = when {
+        s < 60 -> "$s s"
+        s < 3600 -> "${s / 60} min"
+        else -> String.format(Locale.US, "%d h %02d min", s / 3600, (s % 3600) / 60)
+    }
+
+    /** CPU time from milliseconds, same style as [cpuTime]. */
+    fun cpuMs(ms: Long): String = cpuTime(ms * TICKS_PER_SECOND / 1000)
+
+    /** "Today 08:12", "Yesterday 21:04" or "Dec 12, 21:04". */
+    fun since(epochMs: Long, nowMs: Long = System.currentTimeMillis()): String {
+        val zone = java.time.ZoneId.systemDefault()
+        val t = java.time.Instant.ofEpochMilli(epochMs).atZone(zone)
+        val today = java.time.Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+        val time = t.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+        return when (t.toLocalDate()) {
+            today -> "today $time"
+            today.minusDays(1) -> "yesterday $time"
+            else -> t.format(java.time.format.DateTimeFormatter.ofPattern("MMM d, HH:mm", Locale.getDefault()))
+        }
+    }
+
     /** Android-style uid name: 10045 -> "u0_a45", 1000 -> "1000". */
     fun uid(uid: Int): String {
         val user = uid / 100_000
