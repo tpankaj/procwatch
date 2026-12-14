@@ -17,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -29,6 +30,7 @@ fun SetupScreen(
     status: ShizukuStatus,
     onRequestPermission: () -> Unit,
     onCheckAgain: () -> Unit,
+    onLimitedMode: () -> Unit,
 ) {
     val context = LocalContext.current
     Surface(Modifier.fillMaxSize()) {
@@ -86,6 +88,10 @@ fun SetupScreen(
                     Button(onClick = onCheckAgain) { Text("Try again") }
                 }
                 ShizukuStatus.Ready -> Unit
+            }
+
+            if (status != ShizukuStatus.Connecting) {
+                TextButton(onClick = onLimitedMode) { Text("Continue without Shizuku (limited)") }
             }
         }
     }

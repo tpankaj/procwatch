@@ -50,10 +50,11 @@ fun HistoryScreen(historyViewModel: HistoryViewModel, packages: PackageInfoCache
         Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(!showMemory, onClick = { showMemory = false }, label = { Text("CPU time") })
             FilterChip(showMemory, onClick = { showMemory = true }, label = { Text("Memory") })
-            if (showMemory) {
-                Spacer(Modifier.width(8.dp))
+        }
+        if (showMemory) {
+            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (h in listOf(3, 12, 24)) {
-                    FilterChip(hours == h, onClick = { hours = h }, label = { Text("$h h") })
+                    FilterChip(hours == h, onClick = { hours = h }, label = { Text("Last $h h") })
                 }
             }
         }

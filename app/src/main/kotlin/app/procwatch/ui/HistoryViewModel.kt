@@ -2,6 +2,7 @@ package app.procwatch.ui
 
 import android.app.Application
 import android.os.SystemClock
+import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.procwatch.ProcWatchApp
@@ -46,10 +47,10 @@ class HistoryViewModel(app: Application) : AndroidViewModel(app) {
     private val backend = procWatch.backend
     private val packages = procWatch.packages
 
-    private val _cpu = MutableStateFlow<Load<CpuHistory>>(Load.Idle)
+    @VisibleForTesting internal val _cpu = MutableStateFlow<Load<CpuHistory>>(Load.Idle)
     val cpu: StateFlow<Load<CpuHistory>> = _cpu
 
-    private val _memory = MutableStateFlow<Map<Int, Load<MemoryHistory>>>(emptyMap())
+    @VisibleForTesting internal val _memory = MutableStateFlow<Map<Int, Load<MemoryHistory>>>(emptyMap())
     val memory: StateFlow<Map<Int, Load<MemoryHistory>>> = _memory
 
     fun loadCpu(force: Boolean = false) {

@@ -7,7 +7,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,6 +29,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
@@ -54,9 +57,15 @@ import app.procwatch.data.PackageInfoCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-fun describe(reason: WasteReason): String = when (reason) {
+/**
+ * Multiplier for app CPU percentages: 1 = share of the whole phone (default), core count = share
+ * of one core (the "CPU % per core" setting). Device-wide CPU is always shown as a share of the phone.
+ */
+val LocalCpuScale = compositionLocalOf { 1.0 }
+
+fun describe(reason: WasteReason, cpuScale: Double = 1.0): String = when (reason) {
     is WasteReason.BackgroundCpu ->
-        "Using ${Format.percent(reason.avgPercent)} CPU in the background (average over ${Format.seconds(reason.windowSeconds)})"
+        "Using ${Format.percent(reason.avgPercent * cpuScale)} CPU in the background (average over ${Format.seconds(reason.windowSeconds)})"
     is WasteReason.RestartChurn -> "Started again by itself after ${reason.restarts} stops"
     is WasteReason.MemoryHog -> "Holding ${Format.memory(reason.memoryKb)} while memory is low"
 }
@@ -83,11 +92,12 @@ fun SectionHeader(text: String, modifier: Modifier = Modifier) {
 
 @Composable
 fun WasteLines(reasons: List<WasteReason>) {
+    val scale = LocalCpuScale.current
     for (r in reasons) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.Warning, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
             Spacer(Modifier.width(4.dp))
-            Text(describe(r), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            Text(describe(r, scale), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
     }
 }
@@ -132,7 +142,7 @@ fun GroupSummaryRow(
 fun UsageNumbers(cpuPercent: Double, memoryKb: Long, showCpu: Boolean, bold: Boolean) {
     Column(horizontalAlignment = Alignment.End, modifier = Modifier.width(76.dp)) {
         Text(
-            if (showCpu) Format.percent(cpuPercent) else "–",
+            if (showCpu) Format.percent(cpuPercent * LocalCpuScale.current) else "–",
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal,
             textAlign = TextAlign.End,
@@ -226,7 +236,12 @@ fun Sparkline(
 
 /** Tier explanation, stop outcome, and Stop / Force stop / never-kill buttons. */
 @Composable
-fun StopControls(gu: GroupUi, onStop: (StopAction) -> Unit, onNeverKill: (Boolean) -> Unit) {
+fun StopControls(
+    gu: GroupUi,
+    onStop: (StopAction) -> Unit,
+    onNeverKill: (Boolean) -> Unit,
+    extraLinks: @Composable RowScope.() -> Unit = {},
+) {
     val c = gu.classification
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -261,12 +276,21 @@ fun StopControls(gu: GroupUi, onStop: (StopAction) -> Unit, onNeverKill: (Boolea
                 OutlinedButton(onClick = { onStop(StopAction.FORCE_STOP) }) { Text("Force stop") }
             }
         }
-        if (c.tier == Tier.NEVER_KILL) {
-            TextButton(onClick = { onNeverKill(false) }) { Text("Remove from never-kill list") }
-        } else if (c.canStop) {
-            TextButton(onClick = { onNeverKill(true) }) { Text("Never kill this app") }
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            if (c.tier == Tier.NEVER_KILL) {
+                LinkButton("Remove from never-kill list") { onNeverKill(false) }
+            } else if (c.canStop) {
+                LinkButton("Never kill this app") { onNeverKill(true) }
+            }
+            extraLinks()
         }
     }
+}
+
+/** A text button without side padding, so it lines up with the text above it. */
+@Composable
+fun LinkButton(text: String, onClick: () -> Unit) {
+    TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp)) { Text(text) }
 }
 
 @Composable

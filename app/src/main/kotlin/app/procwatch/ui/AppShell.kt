@@ -9,6 +9,7 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -20,6 +21,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -35,10 +37,43 @@ fun AppShell(viewModel: MonitorViewModel, historyViewModel: HistoryViewModel) {
     val tab by viewModel.tab.collectAsStateWithLifecycle()
     val detailKey by viewModel.detailKey.collectAsStateWithLifecycle()
     val pendingStop by viewModel.pendingStop.collectAsStateWithLifecycle()
+    val overlay by viewModel.overlay.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val cpuScale = if (settings.cpuPerCore) (ui.measurement?.system?.cpuCount ?: 1).toDouble() else 1.0
+    CompositionLocalProvider(LocalCpuScale provides cpuScale) {
+        ShellContent(viewModel, historyViewModel, ui, tab, detailKey, pendingStop, overlay)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ShellContent(
+    viewModel: MonitorViewModel,
+    historyViewModel: HistoryViewModel,
+    ui: MonitorUi,
+    tab: Tab,
+    detailKey: String?,
+    pendingStop: PendingStop?,
+    overlay: Overlay,
+) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(Unit) { viewModel.messages.collect { snackbar.showSnackbar(it) } }
 
     pendingStop?.let { ConfirmStopDialog(it, onConfirm = viewModel::confirmStop, onDismiss = viewModel::cancelStop) }
+
+    when (overlay) {
+        Overlay.SETTINGS -> {
+            BackHandler { viewModel.showOverlay(Overlay.NONE) }
+            SettingsScreen(viewModel)
+            return
+        }
+        Overlay.AUDIT -> {
+            BackHandler { viewModel.showOverlay(Overlay.SETTINGS) }
+            AuditScreen(viewModel)
+            return
+        }
+        Overlay.NONE -> Unit
+    }
 
     val key = detailKey
     if (key != null) {
@@ -68,6 +103,9 @@ fun AppShell(viewModel: MonitorViewModel, historyViewModel: HistoryViewModel) {
                             historyViewModel.loadCpu(force = true)
                             historyViewModel.memory.value.keys.forEach { historyViewModel.loadMemory(it, force = true) }
                         }) { Icon(Icons.Default.Refresh, contentDescription = "Reload") }
+                    }
+                    IconButton(onClick = { viewModel.showOverlay(Overlay.SETTINGS) }) {
+                        Icon(Icons.Default.Settings, contentDescription = "Settings")
                     }
                 },
             )

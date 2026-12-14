@@ -24,7 +24,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -77,8 +76,7 @@ fun ProcessesScreen(viewModel: MonitorViewModel, ui: MonitorUi, m: Measurement) 
                                 gu,
                                 onStop = { viewModel.requestStop(gu, it) },
                                 onNeverKill = { never -> group.packageName?.let { viewModel.setNeverKill(it, never) } },
-                            )
-                            TextButton(onClick = { viewModel.openDetail(group.key) }) { Text("Details and history") }
+                            ) { LinkButton("Details and history") { viewModel.openDetail(group.key) } }
                         }
                     }
                     items(
@@ -90,7 +88,8 @@ fun ProcessesScreen(viewModel: MonitorViewModel, ui: MonitorUi, m: Measurement) 
             if (ui.hiddenIdleCount > 0) {
                 item(key = "hidden-idle") {
                     Text(
-                        "${ui.hiddenIdleCount} idle apps and processes hidden. They're cached or waiting and use no CPU.",
+                        "${ui.hiddenIdleCount} idle ${if (ui.hiddenIdleCount == 1) "app or process" else "apps and processes"} hidden. " +
+                            "They're cached or waiting and use no CPU.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(16.dp),

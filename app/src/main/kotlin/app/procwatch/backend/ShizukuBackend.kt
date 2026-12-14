@@ -119,6 +119,15 @@ class ShizukuBackend(private val context: Context) {
         if (Shizuku.pingBinder()) Shizuku.requestPermission(PERMISSION_REQUEST_CODE)
     }
 
+    /** The uid the monitoring service runs as (2000 = shell, 0 = root), or null if not connected. */
+    suspend fun serviceUid(): Int? = withContext(Dispatchers.IO) {
+        try {
+            service?.serviceUid()
+        } catch (e: RemoteException) {
+            null
+        }
+    }
+
     /** Reads one snapshot of every process, or null if the service is gone. */
     suspend fun snapshot(): RawSnapshot? = withContext(Dispatchers.IO) {
         val s = service ?: return@withContext null

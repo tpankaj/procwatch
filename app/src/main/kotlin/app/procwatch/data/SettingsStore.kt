@@ -6,6 +6,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+enum class ThemeMode { SYSTEM, LIGHT, DARK }
+
 data class Settings(
     val neverKill: Set<String> = emptySet(),
     val hideIdle: Boolean = true,
@@ -13,7 +15,21 @@ data class Settings(
     val confirmKillable: Boolean = true,
     /** Show PSS (measured every 30 s with dumpsys meminfo) instead of RSS in the list. */
     val usePss: Boolean = false,
-)
+    val intervalSeconds: Int = 2,
+    /** Show app CPU as % of one core (like `top`) instead of % of the whole phone. */
+    val cpuPerCore: Boolean = false,
+    /** Average background CPU (% of the whole phone) that marks an app as wasteful. */
+    val backgroundCpuThreshold: Int = 5,
+    /** Memory that marks a background app as wasteful while the phone is low on memory. */
+    val memoryThresholdMb: Int = 500,
+    val theme: ThemeMode = ThemeMode.SYSTEM,
+) {
+    companion object {
+        val INTERVALS = listOf(1, 2, 5, 10)
+        val CPU_THRESHOLDS = listOf(2, 5, 10, 20)
+        val MEMORY_THRESHOLDS = listOf(250, 500, 1000)
+    }
+}
 
 /** Small key-value settings in SharedPreferences, exposed as a StateFlow. */
 class SettingsStore(context: Context) {
@@ -21,29 +37,35 @@ class SettingsStore(context: Context) {
     private val _settings = MutableStateFlow(load())
     val settings: StateFlow<Settings> = _settings.asStateFlow()
 
-    private fun load() = Settings(
-        neverKill = prefs.getStringSet(KEY_NEVER_KILL, emptySet())!!.toSet(),
-        hideIdle = prefs.getBoolean(KEY_HIDE_IDLE, true),
-        confirmKillable = prefs.getBoolean(KEY_CONFIRM, true),
-        usePss = prefs.getBoolean(KEY_USE_PSS, false),
-    )
+    private fun load(): Settings {
+        val d = Settings()
+        return Settings(
+            neverKill = prefs.getStringSet("never_kill", emptySet())!!.toSet(),
+            hideIdle = prefs.getBoolean("hide_idle", d.hideIdle),
+            confirmKillable = prefs.getBoolean("confirm_killable", d.confirmKillable),
+            usePss = prefs.getBoolean("use_pss", d.usePss),
+            intervalSeconds = prefs.getInt("interval_s", d.intervalSeconds).takeIf { it in Settings.INTERVALS } ?: d.intervalSeconds,
+            cpuPerCore = prefs.getBoolean("cpu_per_core", d.cpuPerCore),
+            backgroundCpuThreshold = prefs.getInt("bg_cpu", d.backgroundCpuThreshold),
+            memoryThresholdMb = prefs.getInt("mem_mb", d.memoryThresholdMb),
+            theme = runCatching { ThemeMode.valueOf(prefs.getString("theme", null)!!) }.getOrDefault(d.theme),
+        )
+    }
 
     @Synchronized
     fun update(change: (Settings) -> Settings) {
         val s = change(_settings.value)
         prefs.edit {
-            putStringSet(KEY_NEVER_KILL, s.neverKill)
-            putBoolean(KEY_HIDE_IDLE, s.hideIdle)
-            putBoolean(KEY_CONFIRM, s.confirmKillable)
-            putBoolean(KEY_USE_PSS, s.usePss)
+            putStringSet("never_kill", s.neverKill)
+            putBoolean("hide_idle", s.hideIdle)
+            putBoolean("confirm_killable", s.confirmKillable)
+            putBoolean("use_pss", s.usePss)
+            putInt("interval_s", s.intervalSeconds)
+            putBoolean("cpu_per_core", s.cpuPerCore)
+            putInt("bg_cpu", s.backgroundCpuThreshold)
+            putInt("mem_mb", s.memoryThresholdMb)
+            putString("theme", s.theme.name)
         }
         _settings.value = s
-    }
-
-    private companion object {
-        const val KEY_NEVER_KILL = "never_kill"
-        const val KEY_HIDE_IDLE = "hide_idle"
-        const val KEY_CONFIRM = "confirm_killable"
-        const val KEY_USE_PSS = "use_pss"
     }
 }

@@ -156,14 +156,15 @@ procwatch/
 | Phase | Deliverable | Done when |
 |---|---|---|
 | **0. Skeleton** ✅ | Gradle project, Compose nav, theme, CI (`./gradlew test lint assembleDebug`) | Empty app runs on an emulator |
-| **1. Read-only monitor** ✅ (not yet run on a device) | Shizuku setup flow, `ProcService`, parsers, CPU math, app aggregation, Processes screen | Live per-app/per-process CPU & RSS list matches `adb shell top` within ~2 percentage points |
+| **1. Read-only monitor** ✅ | Shizuku setup flow, `ProcService`, parsers, CPU math, app aggregation, Processes screen | Live per-app/per-process CPU & RSS list matches `adb shell top` within ~2 percentage points |
 | **2. Kill** ✅ (+ process-state labels and "Hide idle", moved up from Phase 3) | `EssentialClassifier`, Stop / Force stop, confirmation dialogs, "came back" detection, never-kill list | Protected apps can't be killed; killable ones stop and the result is shown |
 | **3. Detail & history** ✅ | PSS via dumpsys, batterystats CPU time, procstats RAM history, History screen, charts, Overview screen, wasteful highlighting | History tab ranks apps by CPU time since charge and avg/max RAM over 24 h; values match `dumpsys` on the phone |
-| **4. Polish** | Settings, fallback mode, Pixel protected-list check on the device | Works without Shizuku (degraded) |
+| **4. Polish** ✅ | Settings, fallback mode, Pixel protected-list check on the device | Works without Shizuku (degraded) |
 
 ## 11. Testing
 
 - **Unit tests (`:core`):** parsers against captured `/proc`, `dumpsys meminfo`, `batterystats --checkin` and `procstats` fixtures from real devices (captured from your Pixel 9 Pro and from an emulator); CPU delta math incl. PID reuse and counter resets; classifier rule table; waste detector windows.
+- **Screenshot test (done):** Robolectric renders every screen with fake data to `app/build/screenshots` (`./gradlew :app:testDebugUnitTest`).
 - **Instrumented:** an emulator (API 35/36, Pixel 9 Pro system image) with Shizuku started via `adb`; check that the list contains `system_server`, `surfaceflinger` and a test app; kill the test app and verify it's gone.
 - **Manual on your phone:** compare against `adb shell top -m 20` and `dumpsys meminfo`; check that the protected list matches your launcher/keyboard/dialer.
 
@@ -173,6 +174,8 @@ procwatch/
 - **Shizuku stops on reboot** (phone is not rooted). → Clear setup state in the UI and a one-tap shortcut to restart it. Single-process kills aren't possible (the shell user can't signal other apps), so kills are always per app.
 - **Hidden-API changes** in future Android versions for `IActivityManager`. → Fall back to running `am` commands through the Shizuku shell.
 - **Battery cost of monitoring itself.** → Sample only while visible; the target is < 1% CPU at a 2 s interval.
+
+**Status (Dec 2026):** all phases are implemented and pass unit and screenshot tests, but nothing has run on a real phone yet. The dumpsys parsers are built from AOSP's output formats; use Settings → Save diagnostics on the Pixel to check them against real output.
 
 **Decisions:**
 1. ~~Root?~~ Decided: phone is **not rooted** → Shizuku via Wireless Debugging.

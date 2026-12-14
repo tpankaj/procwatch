@@ -1,6 +1,7 @@
 package app.procwatch.ui
 
 import android.app.Application
+import android.net.Uri
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -26,7 +27,9 @@ import app.procwatch.core.waste.WasteDetector
 import app.procwatch.core.waste.WasteReason
 import app.procwatch.core.waste.WasteThresholds
 import app.procwatch.core.model.TICKS_PER_SECOND
+import app.procwatch.data.Diagnostics
 import app.procwatch.data.RolesLoader
+import app.procwatch.core.model.ProcState
 import app.procwatch.data.Settings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -87,6 +90,11 @@ data class Measurement(
 
 enum class Tab { OVERVIEW, PROCESSES, HISTORY }
 
+data class AuditEntry(val packageName: String, val label: String, val classification: Classification)
+
+/** Full-screen pages opened from the top bar. */
+enum class Overlay { NONE, SETTINGS, AUDIT }
+
 /** PSS breakdown of an app's processes, measured on demand for the detail screen. */
 sealed interface DetailMemory {
     data object Idle : DetailMemory
@@ -128,11 +136,14 @@ class MonitorViewModel(app: Application) : AndroidViewModel(app) {
     val tab: StateFlow<Tab> = _tab
     private val _detailKey = MutableStateFlow<String?>(null)
     val detailKey: StateFlow<String?> = _detailKey
+    private val _overlay = MutableStateFlow(Overlay.NONE)
+    val overlay: StateFlow<Overlay> = _overlay
+    private val _limitedMode = MutableStateFlow(false)
+    val limitedMode: StateFlow<Boolean> = _limitedMode
     private val _detailMemory = MutableStateFlow<DetailMemory>(DetailMemory.Idle)
     val detailMemory: StateFlow<DetailMemory> = _detailMemory
 
     val history = HistoryBuffer()
-    private val thresholds = WasteThresholds()
     @Volatile private var pssByPid: Map<Int, Long> = emptyMap()
     @Volatile private var pssMeasuredAt = 0L
     @Volatile private var pssLoading = false
@@ -189,6 +200,11 @@ class MonitorViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
                 val stops = synchronized(killTracker) { killTracker.all.toMap() }
+                val st = settings.value
+                val thresholds = WasteThresholds(
+                    backgroundCpuPercent = st.backgroundCpuThreshold.toDouble(),
+                    memoryMb = st.memoryThresholdMb.toLong(),
+                )
                 val waste = WasteDetector.detect(groups, memOf, history, stops, sample.system, now, thresholds)
                 emit(
                     Measurement(
@@ -198,7 +214,7 @@ class MonitorViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             // Take the second sample quickly so CPU % appears without a long wait.
-            delay(if (first) FIRST_INTERVAL_MS else INTERVAL_MS)
+            delay(if (first) FIRST_INTERVAL_MS else settings.value.intervalSeconds * 1000L)
             first = false
         }
     }.flowOn(Dispatchers.Default)
@@ -334,6 +350,16 @@ class MonitorViewModel(app: Application) : AndroidViewModel(app) {
         _detailKey.value = null
     }
 
+    fun showOverlay(o: Overlay) {
+        _overlay.value = o
+    }
+
+    fun setLimitedMode(on: Boolean) {
+        _limitedMode.value = on
+    }
+
+    fun updateSettings(change: (Settings) -> Settings) = settingsStore.update(change)
+
     /** Measures PSS of each process of [group] with `dumpsys meminfo <pid>` (up to 10 processes). */
     fun measureDetailMemory(group: UsageGroup) {
         _detailMemory.value = DetailMemory.Loading
@@ -353,6 +379,39 @@ class MonitorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Classifies every installed app (as if in the background) for the protection-rules screen. */
+    suspend fun auditInstalledApps(): List<AuditEntry> = withContext(Dispatchers.IO) {
+        val pm = getApplication<Application>().packageManager
+        val neverKill = settings.value.neverKill
+        pm.getInstalledApplications(0).map { ai ->
+            val facts = packages.facts(ai.packageName)
+            AuditEntry(
+                packageName = ai.packageName,
+                label = packages.label(ai.packageName),
+                classification = EssentialClassifier.classify(GroupKind.APP, facts, ProcState.CACHED, roles, neverKill),
+            )
+        }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
+    }
+
+    /** Writes the diagnostics report to [uri] (picked by the user); [done] runs on the main thread. */
+    fun exportDiagnostics(uri: Uri, done: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    // Use the busiest app process as the sample for the per-process meminfo format.
+                    val samplePid = ui.value.measurement?.groups
+                        ?.filter { it.group.kind == GroupKind.APP }
+                        ?.maxByOrNull { it.memoryKb }
+                        ?.group?.processes?.firstOrNull()?.process?.pid
+                    getApplication<Application>().contentResolver.openOutputStream(uri)!!.bufferedWriter().use { w ->
+                        Diagnostics.write(w, backend, samplePid)
+                    }
+                }.isSuccess
+            }
+            done(ok)
+        }
+    }
+
     fun refreshShizuku() = backend.refresh()
     fun requestPermission() = backend.requestPermission()
 
@@ -364,7 +423,6 @@ class MonitorViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val FIRST_INTERVAL_MS = 700L
-        const val INTERVAL_MS = 2_000L
         const val PSS_INTERVAL_MS = 30_000L
     }
 }

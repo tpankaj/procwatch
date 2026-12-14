@@ -2,6 +2,7 @@ package app.procwatch
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -10,6 +11,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.procwatch.backend.ShizukuStatus
 import app.procwatch.ui.AppShell
 import app.procwatch.ui.HistoryViewModel
+import app.procwatch.ui.LimitedScreen
 import app.procwatch.ui.MonitorViewModel
 import app.procwatch.ui.SetupScreen
 import app.procwatch.ui.theme.ProcWatchTheme
@@ -22,15 +24,21 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            ProcWatchTheme {
+            val settings by viewModel.settings.collectAsStateWithLifecycle()
+            ProcWatchTheme(settings.theme) {
                 val status by viewModel.status.collectAsStateWithLifecycle()
-                if (status == ShizukuStatus.Ready) {
-                    AppShell(viewModel, historyViewModel)
-                } else {
-                    SetupScreen(
+                val limited by viewModel.limitedMode.collectAsStateWithLifecycle()
+                when {
+                    status == ShizukuStatus.Ready -> AppShell(viewModel, historyViewModel)
+                    limited -> {
+                        BackHandler { viewModel.setLimitedMode(false) }
+                        LimitedScreen(viewModel.packages, onSetUpShizuku = { viewModel.setLimitedMode(false) })
+                    }
+                    else -> SetupScreen(
                         status = status,
                         onRequestPermission = viewModel::requestPermission,
                         onCheckAgain = viewModel::refreshShizuku,
+                        onLimitedMode = { viewModel.setLimitedMode(true) },
                     )
                 }
             }

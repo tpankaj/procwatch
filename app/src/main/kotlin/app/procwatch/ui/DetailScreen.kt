@@ -23,7 +23,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,12 +55,15 @@ fun DetailScreen(
 ) {
     // Remember the last time we saw the group so the screen survives the app exiting.
     var lastSeen by remember(key) { mutableStateOf<GroupUi?>(null) }
-    val live = m?.find(key)
+    // The group in the current sample, paired with that sample.
+    val current = m?.let { mm -> mm.find(key)?.let { it to mm } }
+    val live = current?.first
     if (live != null) lastSeen = live
     val gu = live ?: lastSeen
     val packageName = gu?.group?.packageName ?: key.removePrefix("pkg:").takeIf { key.startsWith("pkg:") }
     val label = gu?.group?.label ?: packageName?.let(viewModel.packages::label) ?: key
     val appUid = packageName?.let(viewModel.packages::facts)?.uid
+        ?: gu?.group?.takeIf { it.kind == GroupKind.APP }?.processes?.firstOrNull()?.process?.uid
 
     val cpuHistory by historyViewModel.cpu.collectAsStateWithLifecycle()
     val memHistory by historyViewModel.memory.collectAsStateWithLifecycle()
@@ -105,9 +107,10 @@ fun DetailScreen(
                     }
                 }
             }
-            if (live != null && m != null) {
-                item(key = "waste") { Column(Modifier.padding(horizontal = 16.dp)) { WasteLines(live.waste) } }
-                item(key = "now") { LiveCard(live, m, viewModel) }
+            if (current != null) {
+                val (liveGroup, sample) = current
+                item(key = "waste") { Column(Modifier.padding(horizontal = 16.dp)) { WasteLines(liveGroup.waste) } }
+                item(key = "now") { LiveCard(liveGroup, sample, viewModel) }
             }
             if (packageName != null) {
                 item(key = "recorded") { RecordedCard(appUid, packageName, cpuHistory, memHistory[24] ?: Load.Idle) }
@@ -126,19 +129,20 @@ fun DetailScreen(
                                     onNeverKill = { never -> packageName?.let { viewModel.setNeverKill(it, never) } },
                                 )
                             }
-                            TextButton(onClick = {
+                            LinkButton("Open Android's App info") {
                                 context.startActivity(
                                     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()),
                                 )
-                            }) { Text("Open Android's App info") }
+                            }
                         }
                     }
                 }
             }
-            if (live != null && m != null) {
+            if (current != null) {
+                val (liveGroup, sample) = current
                 item(key = "procs-h") { SectionHeader("Processes") }
-                items(live.group.processes.sortedByDescending { it.cpuPercent }, key = { "p/${it.process.pid}" }) {
-                    ProcessRow(it, m, showCpu = !m.isFirst)
+                items(liveGroup.group.processes.sortedByDescending { it.cpuPercent }, key = { "p/${it.process.pid}" }) {
+                    ProcessRow(it, sample, showCpu = !sample.isFirst)
                 }
             }
         }
@@ -148,13 +152,17 @@ fun DetailScreen(
 @Composable
 private fun LiveCard(gu: GroupUi, m: Measurement, viewModel: MonitorViewModel) {
     val series = viewModel.history.series(gu.group.key)
+    val scale = LocalCpuScale.current
     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Right now", style = MaterialTheme.typography.titleSmall)
-            Stat("CPU", if (m.isFirst) "measuring…" else "${Format.percent(gu.group.cpuPercent)} of the whole phone")
+            Stat(
+                "CPU",
+                if (m.isFirst) "measuring…" else "${Format.percent(gu.group.cpuPercent * scale)} of ${if (scale > 1) "one core" else "the whole phone"}",
+            )
             Stat("Memory", "${Format.memory(gu.memoryKb)} ${if (m.usingPss) "PSS" else "RSS"}")
             Stat("CPU time", "${Format.cpuTime(gu.group.cpuTicks)} since its processes started")
-            val cpuValues = series.map { it.cpuPercent.toFloat() }
+            val cpuValues = series.map { (it.cpuPercent * scale).toFloat() }
             Text("CPU", style = MaterialTheme.typography.labelMedium)
             Sparkline(cpuValues, maxValue = maxOf(5f, (cpuValues.maxOrNull() ?: 0f) * 1.2f))
             Text("Memory", style = MaterialTheme.typography.labelMedium)
