@@ -103,3 +103,7 @@ CPU % is the share of the **whole phone** (all 8 cores) unless "CPU % per core" 
 default 12.5% = one core fully busy. Memory is RSS by default (shared pages counted in every app
 that maps them, so totals add up to more than the RAM in use); turn on PSS in Settings for numbers
 that split shared memory fairly.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
