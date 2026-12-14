@@ -19,6 +19,35 @@ class DumpsysParsersTest {
         assertEquals(12_345L, m[789])
     }
 
+    @Test fun meminfoRamSummary() {
+        val r = MeminfoParser.parseRamSummary(fixture("meminfo.txt"))!!
+        assertEquals(15_509_220L, r.totalKb)
+        assertEquals(2_328_236L, r.cachedPssKb)
+        assertEquals(645_152L, r.cachedKernelKb)
+        assertEquals(241_516L, r.freeKb)
+        assertEquals(9_147_844L, r.usedPssKb)
+        assertEquals(1_719_080L, r.kernelKb)
+        assertEquals(1_063_812L, r.lostKb)
+        assertEquals(1_104_820L, r.zramPhysicalKb)
+        assertEquals(512_876L, r.gpuKb)
+    }
+
+    @Test fun meminfoRamSummaryOlderFormatWithoutGpu() {
+        val text = """
+            Total RAM: 3,500,000K (status moderate)
+             Free RAM: 1,000,000K (500,000K cached pss + 300,000K cached kernel + 200,000K free)
+             Used RAM: 2,000,000K (1,600,000K used pss + 400,000K kernel)
+             Lost RAM: -12,000K
+                 ZRAM: 50,000K physical used for 150,000K in swap (1,000,000K total swap)
+        """.trimIndent()
+        val r = MeminfoParser.parseRamSummary(text)!!
+        assertEquals(500_000L, r.cachedPssKb)
+        assertEquals(400_000L, r.kernelKb)
+        assertEquals(0L, r.lostKb)
+        assertNull(r.gpuKb)
+        assertNull(MeminfoParser.parseRamSummary("nothing here"))
+    }
+
     @Test fun meminfoAppSummary() {
         val b = MeminfoParser.parseAppSummary(fixture("meminfo_pid.txt"))!!
         assertEquals(32_000L, b.javaHeapKb)

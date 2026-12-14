@@ -19,7 +19,68 @@ data class MemoryBreakdown(
     )
 }
 
+/**
+ * Android's own whole-device RAM breakdown: the summary at the end of a plain `dumpsys meminfo`
+ * ("Total RAM / Free RAM / Used RAM / Lost RAM / ZRAM"). All values in kB.
+ */
+data class RamSummary(
+    val totalKb: Long,
+    /** PSS of cached app processes: kept for quick relaunch, killed first when memory is needed. */
+    val cachedPssKb: Long,
+    /** Kernel file cache that can be dropped on demand. */
+    val cachedKernelKb: Long,
+    val freeKb: Long,
+    /** PSS of every process that is not cached. */
+    val usedPssKb: Long,
+    /** Kernel memory: slab, page tables, stacks, vmalloc and so on. */
+    val kernelKb: Long,
+    /** Memory Android can't attribute to anything: mostly GPU, drivers and hardware buffers. */
+    val lostKb: Long,
+    /** Physical RAM holding compressed swap. */
+    val zramPhysicalKb: Long,
+    /** GPU memory, when this Android version reports it separately. */
+    val gpuKb: Long? = null,
+)
+
 object MeminfoParser {
+    private val KB = Regex("""(-?[\d,]+)K""")
+    private val PART = Regex("""([\d,]+)K\s+([a-z][a-z ]*?)\s*(?=\+|\))""")
+
+    /** Parses the RAM summary of a plain `dumpsys meminfo`; null if it isn't there. */
+    fun parseRamSummary(text: String): RamSummary? {
+        val lines = HashMap<String, String>()
+        for (line in text.lineSequence()) {
+            val t = line.trim()
+            val colon = t.indexOf(':')
+            if (colon <= 0) continue
+            val label = t.substring(0, colon)
+            if (label in SUMMARY_LABELS && label !in lines) lines[label] = t.substring(colon + 1)
+        }
+        fun first(label: String): Long? = lines[label]?.let { KB.find(it) }?.let { num(it.groupValues[1]) }
+        fun parts(label: String): Map<String, Long> = lines[label]
+            ?.let { rest -> PART.findAll(rest).associate { it.groupValues[2].trim() to num(it.groupValues[1]) } }
+            ?: emptyMap()
+
+        val total = first("Total RAM") ?: return null
+        val free = parts("Free RAM")
+        val used = parts("Used RAM")
+        return RamSummary(
+            totalKb = total,
+            cachedPssKb = free["cached pss"] ?: 0,
+            cachedKernelKb = free["cached kernel"] ?: 0,
+            freeKb = free["free"] ?: 0,
+            usedPssKb = used["used pss"] ?: 0,
+            kernelKb = used["kernel"] ?: 0,
+            lostKb = first("Lost RAM")?.coerceAtLeast(0) ?: 0,
+            zramPhysicalKb = first("ZRAM") ?: 0,
+            gpuKb = first("GPU"),
+        )
+    }
+
+    private fun num(s: String) = s.replace(",", "").toLong()
+
+    private val SUMMARY_LABELS = setOf("Total RAM", "Free RAM", "Used RAM", "Lost RAM", "ZRAM", "GPU")
+
     private val PSS_LINE = Regex("""^\s*([\d,]+)K: .*\(pid (\d+)""")
     private val SUMMARY_LINE = Regex("""^\s*([A-Za-z ]+):\s+(\d+)""")
     private val TOTAL_PSS = Regex("""TOTAL PSS:\s+(\d+)""")

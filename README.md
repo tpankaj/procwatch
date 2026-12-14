@@ -12,6 +12,10 @@ Personal, sideloaded app for a Pixel 9 Pro (Android 14+). Design and roadmap: [P
 |---|---|---|---|
 | ![](docs/screenshots/02-overview.png) | ![](docs/screenshots/03-processes.png) | ![](docs/screenshots/04-detail.png) | ![](docs/screenshots/05-history-cpu.png) |
 
+| Where your RAM is | Free up RAM |
+|---|---|
+| ![](docs/screenshots/11-ram-breakdown.png) | ![](docs/screenshots/12-bulk-stop.png) |
+
 (Rendered from test data by the screenshot test.)
 
 ## Features
@@ -22,6 +26,10 @@ Personal, sideloaded app for a Pixel 9 Pro (Android 14+). Design and roadmap: [P
   background service, recently used, or cached (idle). **Hide idle** (on by default) hides the
   cached ones, which use no CPU and are kept only so they reopen fast
 - Device CPU, RAM and zRAM, with charts of the last 15 minutes while open
+- **Where your RAM is**: Android's own breakdown, including memory no app owns: apps in use,
+  cached apps, kernel, GPU/drivers/untracked, compressed swap, RAM reserved at boot, file cache, free
+- **Free up RAM**: pick cached apps to stop from a checklist (only apps of 200 MB or more start
+  ticked; system apps, Play services, protected and never-kill apps are never offered)
 - Sort by CPU / memory / name, filter apps vs. system, search
 
 **Wasteful apps** are flagged on the Overview and in the list:

@@ -73,7 +73,7 @@ fun LimitedScreen(packages: PackageInfoCache, onSetUpShizuku: () -> Unit) {
                     val used = d.memTotalKb - d.memAvailableKb
                     LabeledBar(
                         "RAM",
-                        "${Format.memory(used)} used · ${Format.memory(d.memAvailableKb)} free of ${Format.memory(d.memTotalKb)}" +
+                        "${Format.memory(used)} used · ${Format.memory(d.memAvailableKb)} available of ${Format.memory(d.memTotalKb)}" +
                             if (d.lowMemory) " · low" else "",
                         if (d.memTotalKb > 0) used.toFloat() / d.memTotalKb else 0f,
                     )

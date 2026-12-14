@@ -1,5 +1,14 @@
 package app.procwatch
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import app.procwatch.core.parse.RamSummary
+import app.procwatch.ui.BULK_PRESELECT_KB
+import app.procwatch.ui.BulkStopDialog
+import app.procwatch.ui.PendingBulkStop
+import app.procwatch.ui.RamBreakdownCard
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -138,9 +147,24 @@ class ScreenshotTest {
         gu(GroupKind.APP, "app.procwatch", "ProcWatch", listOf(usage(6000, "app.procwatch", 10400, 0.9, 150, 0))),
         gu(GroupKind.KERNEL, null, "Kernel threads", listOf(usage(45, "kswapd0", 0, 0.8, 0, -1000, true), usage(46, "kworker/0:1", 0, 0.2, 0, -1000, true))),
         gu(GroupKind.APP, "com.whatsapp", "WhatsApp", listOf(usage(7000, "com.whatsapp", 10500, 0.0, 180, 950))),
+        gu(GroupKind.APP, "com.reddit.frontpage", "Reddit", listOf(usage(7100, "com.reddit.frontpage", 10510, 0.0, 340, 935))),
+        gu(GroupKind.APP, "com.ubercab", "Uber", listOf(usage(7200, "com.ubercab", 10520, 0.0, 220, 960))),
+        gu(
+            GroupKind.APP, "com.google.android.youtube", "YouTube",
+            listOf(usage(7300, "com.google.android.youtube", 10530, 0.0, 290, 945)),
+            facts = PackageFacts("com.google.android.youtube", 10530, true, true, false),
+        ),
     )
 
-    private fun measurement() = Measurement(system, 23.5, groups, 812, false, SystemClock.elapsedRealtime(), emptyMap())
+    private val ram = RamSummary(
+        totalKb = 15_509_220, cachedPssKb = 4_328_236, cachedKernelKb = 345_152, freeKb = 141_516,
+        usedPssKb = 7_147_844, kernelKb = 1_219_080, lostKb = 1_963_812, zramPhysicalKb = 1_104_820, gpuKb = 812_876,
+    )
+
+    private fun measurement() = Measurement(
+        system, 23.5, groups, 812, false, SystemClock.elapsedRealtime(), emptyMap(),
+        ram = ram, reservedKb = 16L * 1024 * 1024 - system.memTotalKb,
+    )
 
     private fun monitor(): MonitorViewModel {
         val vm = MonitorViewModel(app)
@@ -228,6 +252,20 @@ class ScreenshotTest {
         val h = history()
         shoot("10-history-memory", before = { rule.onNodeWithText("Memory").performClick() }) {
             HistoryScreen(h, app.packages) {}
+        }
+    }
+
+    @Test fun ramBreakdown() {
+        val vm = monitor()
+        shoot("11-ram-breakdown") { Column(Modifier.verticalScroll(rememberScrollState())) { RamBreakdownCard(vm, measurement()) } }
+    }
+
+    @Test fun bulkStopDialog() {
+        val m = measurement()
+        shoot("12-bulk-stop", dialog = true) {
+            val targets = m.stoppableCached
+            val selected = targets.filter { it.memoryKb >= BULK_PRESELECT_KB }.mapNotNull { it.group.packageName }.toSet()
+            BulkStopDialog(PendingBulkStop(targets, selected, 1), {}, {}, {}, {})
         }
     }
 

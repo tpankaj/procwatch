@@ -14,3 +14,14 @@ Total PSS by process:
 Total PSS by OOM adjustment:
     613,000K: Native
      99,000K: surfaceflinger (pid 789)
+
+Total RAM: 15,509,220K (status normal)
+ Free RAM: 3,214,904K (2,328,236K cached pss +   645,152K cached kernel +   241,516K free)
+DMA-BUF:   734,488K (  289,764K mapped +   444,724K unmapped)
+DMA-BUF Heaps:   734,488K
+DMA-BUF Heaps pool:    92,800K
+      GPU:   512,876K (  481,016K dmabuf +    31,860K private)
+ Used RAM: 10,866,924K (9,147,844K used pss + 1,719,080K kernel)
+ Lost RAM: 1,063,812K
+     ZRAM: 1,104,820K physical used for 3,399,872K in swap (8,388,604K total swap)
+   Tuning: 256 (large 512), oom   322,560K, restore limit   107,520K (high-end-gfx)

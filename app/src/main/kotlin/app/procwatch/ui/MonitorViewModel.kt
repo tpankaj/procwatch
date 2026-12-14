@@ -1,5 +1,6 @@
 package app.procwatch.ui
 
+import android.app.ActivityManager
 import android.app.Application
 import android.net.Uri
 import android.os.SystemClock
@@ -23,6 +24,7 @@ import app.procwatch.core.model.SystemStats
 import app.procwatch.core.history.HistoryBuffer
 import app.procwatch.core.parse.MemoryBreakdown
 import app.procwatch.core.parse.MeminfoParser
+import app.procwatch.core.parse.RamSummary
 import app.procwatch.core.waste.WasteDetector
 import app.procwatch.core.waste.WasteReason
 import app.procwatch.core.waste.WasteThresholds
@@ -82,10 +84,25 @@ data class Measurement(
     val timeMs: Long,
     /** pid -> PSS kB, when PSS mode is on and a measurement is available. */
     val pssByPid: Map<Int, Long>,
+    /** Android's own RAM breakdown from `dumpsys meminfo`, refreshed every 30–60 s; null until measured. */
+    val ram: RamSummary? = null,
+    /** RAM the hardware keeps for itself (advertised size minus what the kernel sees); null if unknown. */
+    val reservedKb: Long? = null,
 ) {
     val usingPss: Boolean get() = pssByPid.isNotEmpty()
     fun memoryOf(pid: Int, rssKb: Long): Long = pssByPid[pid] ?: rssKb
     fun find(key: String): GroupUi? = groups.firstOrNull { it.group.key == key }
+
+    /**
+     * Apps whose every process is cached and that are safe to stop: no system apps, no Play
+     * services, nothing on the never-kill list, nothing protected.
+     */
+    val stoppableCached: List<GroupUi> by lazy {
+        groups.filter {
+            it.group.kind == GroupKind.APP && it.group.packageName != null &&
+                it.group.state == ProcState.CACHED && it.classification.tier == Tier.KILLABLE
+        }.sortedByDescending { it.memoryKb }
+    }
 }
 
 enum class Tab { OVERVIEW, PROCESSES, HISTORY }
@@ -112,6 +129,18 @@ data class MonitorUi(
 /** A stop the user asked for that needs confirming first. */
 data class PendingStop(val group: GroupUi, val action: StopAction)
 
+/**
+ * "Free up RAM": cached apps the user can pick from, waiting for confirmation. Only the apps in
+ * [selected] (package names) are stopped. Large apps start selected, small ones don't.
+ */
+data class PendingBulkStop(val groups: List<GroupUi>, val selected: Set<String>, val skippedCount: Int) {
+    val chosen: List<GroupUi> get() = groups.filter { it.group.packageName in selected }
+    val memoryKb: Long get() = chosen.sumOf { it.memoryKb }
+}
+
+/** Cached apps at least this large (kB) start out selected in "Free up RAM". */
+const val BULK_PRESELECT_KB = 200L * 1024
+
 class MonitorViewModel(app: Application) : AndroidViewModel(app) {
     private val procWatch = app as ProcWatchApp
     private val backend = procWatch.backend
@@ -128,6 +157,10 @@ class MonitorViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _pendingStop = MutableStateFlow<PendingStop?>(null)
     val pendingStop: StateFlow<PendingStop?> = _pendingStop
+    private val _pendingBulkStop = MutableStateFlow<PendingBulkStop?>(null)
+    val pendingBulkStop: StateFlow<PendingBulkStop?> = _pendingBulkStop
+    private val _bulkStopping = MutableStateFlow(false)
+    val bulkStopping: StateFlow<Boolean> = _bulkStopping
 
     private val _messages = Channel<String>(Channel.BUFFERED)
     val messages: Flow<String> = _messages.receiveAsFlow()
@@ -145,8 +178,15 @@ class MonitorViewModel(app: Application) : AndroidViewModel(app) {
 
     val history = HistoryBuffer()
     @Volatile private var pssByPid: Map<Int, Long> = emptyMap()
-    @Volatile private var pssMeasuredAt = 0L
-    @Volatile private var pssLoading = false
+    @Volatile private var ramSummary: RamSummary? = null
+    @Volatile private var meminfoMeasuredAt = 0L
+    @Volatile private var meminfoLoading = false
+
+    /** Advertised RAM (e.g. 16 GB) in kB, from ActivityManager; 0 if unknown. */
+    private val advertisedKb: Long = runCatching {
+        val am = app.getSystemService(ActivityManager::class.java)
+        ActivityManager.MemoryInfo().also(am::getMemoryInfo).advertisedMem / 1024
+    }.getOrDefault(0L)
 
     @Volatile private var roles: DeviceRoles = DeviceRoles(self = app.packageName)
     private val killTracker = KillTracker()
@@ -188,7 +228,7 @@ class MonitorViewModel(app: Application) : AndroidViewModel(app) {
                 val groups = Aggregator.group(sample.processes, packages)
                 val changes = synchronized(killTracker) { killTracker.update(groups) }
                 changes.forEach { report(it) }
-                maybeMeasurePss(now)
+                maybeMeasureMeminfo(now)
                 val pss = if (settings.value.usePss) pssByPid else emptyMap()
                 val memOf = { g: UsageGroup -> g.processes.sumOf { pss[it.process.pid] ?: it.process.rssKb } }
                 if (!sample.isFirst) {
@@ -210,6 +250,8 @@ class MonitorViewModel(app: Application) : AndroidViewModel(app) {
                     Measurement(
                         sample.system, sample.deviceCpuPercent, decorate(groups, stops, memOf, waste),
                         raw.processes.size, sample.isFirst, now, pss,
+                        ram = ramSummary,
+                        reservedKb = (advertisedKb - sample.system.memTotalKb).takeIf { advertisedKb > 0 && it > 0 },
                     ),
                 )
             }
@@ -238,19 +280,26 @@ class MonitorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** In PSS mode, refreshes the pid -> PSS map every 30 s without holding up sampling. */
-    private fun maybeMeasurePss(now: Long) {
-        if (!settings.value.usePss || pssLoading || now - pssMeasuredAt < PSS_INTERVAL_MS) return
-        pssLoading = true
+    /**
+     * Runs `dumpsys meminfo` without holding up sampling: every 30 s in PSS mode (for per-process
+     * PSS), otherwise every 60 s (only for the device RAM breakdown, since it costs some CPU).
+     */
+    private fun maybeMeasureMeminfo(now: Long, force: Boolean = false) {
+        val interval = if (settings.value.usePss) PSS_INTERVAL_MS else RAM_SUMMARY_INTERVAL_MS
+        if (meminfoLoading || (!force && meminfoMeasuredAt != 0L && now - meminfoMeasuredAt < interval)) return
+        meminfoLoading = true
         viewModelScope.launch {
             try {
                 backend.dumpsys("meminfo")?.let { text ->
-                    val parsed = withContext(Dispatchers.Default) { MeminfoParser.parsePssByProcess(text) }
-                    if (parsed.isNotEmpty()) pssByPid = parsed
+                    withContext(Dispatchers.Default) {
+                        MeminfoParser.parseRamSummary(text)?.let { ramSummary = it }
+                        val parsed = MeminfoParser.parsePssByProcess(text)
+                        if (parsed.isNotEmpty()) pssByPid = parsed
+                    }
                 }
             } finally {
-                pssMeasuredAt = SystemClock.elapsedRealtime()
-                pssLoading = false
+                meminfoMeasuredAt = SystemClock.elapsedRealtime()
+                meminfoLoading = false
             }
         }
     }
@@ -321,18 +370,87 @@ class MonitorViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun stop(gu: GroupUi, action: StopAction) {
         val g = gu.group
-        val pkg = g.packageName ?: return
-        // Re-check at the moment of stopping: never act on a protected app.
-        if (!gu.classification.canStop) return
         viewModelScope.launch {
-            val userId = g.processes.first().process.uid / 100_000
-            val error = backend.stopApp(pkg, userId, action)
-            if (error == null) {
-                val nowTicks = SystemClock.elapsedRealtime() * TICKS_PER_SECOND / 1000
-                synchronized(killTracker) { killTracker.recordStop(g, action, nowTicks) }
+            val error = stopNow(gu, action) ?: return@launch
+            if (error.isEmpty()) {
                 _messages.send(if (action == StopAction.FORCE_STOP) "Force-stopped ${g.label}" else "Stopped ${g.label}")
             } else {
                 _messages.send("Couldn't stop ${g.label}: $error")
+            }
+        }
+    }
+
+    /** Stops one app and records it; "" on success, an error message, or null if not allowed. */
+    private suspend fun stopNow(gu: GroupUi, action: StopAction): String? {
+        val g = gu.group
+        val pkg = g.packageName ?: return null
+        // Re-check at the moment of stopping: never act on a protected app.
+        if (!gu.classification.canStop) return null
+        val userId = g.processes.first().process.uid / 100_000
+        val error = backend.stopApp(pkg, userId, action)
+        if (error == null) {
+            val nowTicks = SystemClock.elapsedRealtime() * TICKS_PER_SECOND / 1000
+            synchronized(killTracker) { killTracker.recordStop(g, action, nowTicks) }
+        }
+        return error ?: ""
+    }
+
+    /** Opens the picker of cached apps that are safe to stop (see [Measurement.stoppableCached]). */
+    fun requestStopCached(m: Measurement) {
+        val targets = m.stoppableCached
+        if (targets.isEmpty() || _bulkStopping.value) return
+        val cachedApps = m.groups.count { it.group.kind == GroupKind.APP && it.group.state == ProcState.CACHED }
+        val preselected = targets.filter { it.memoryKb >= BULK_PRESELECT_KB }.mapNotNull { it.group.packageName }.toSet()
+        _pendingBulkStop.value = PendingBulkStop(targets, preselected, cachedApps - targets.size)
+    }
+
+    fun toggleBulkSelection(packageName: String) = _pendingBulkStop.update { p ->
+        p?.copy(selected = if (packageName in p.selected) p.selected - packageName else p.selected + packageName)
+    }
+
+    fun setBulkSelection(all: Boolean) = _pendingBulkStop.update { p ->
+        p?.copy(selected = if (all) p.groups.mapNotNull { it.group.packageName }.toSet() else emptySet())
+    }
+
+    fun cancelBulkStop() {
+        _pendingBulkStop.value = null
+    }
+
+    /**
+     * Stops the confirmed apps in the background (Android's "kill background processes", not force
+     * stop), then reports how much available RAM changed a few seconds later.
+     */
+    fun confirmBulkStop() {
+        val p = _pendingBulkStop.value ?: return
+        _pendingBulkStop.value = null
+        val chosen = p.chosen
+        if (chosen.isEmpty()) return
+        _bulkStopping.value = true
+        viewModelScope.launch {
+            try {
+                val before = backend.snapshot()?.system?.memAvailableKb
+                var stopped = 0
+                var failed = 0
+                for (gu in chosen) {
+                    when (stopNow(gu, StopAction.STOP_BACKGROUND)) {
+                        "" -> stopped++
+                        null -> Unit
+                        else -> failed++
+                    }
+                }
+                delay(BULK_SETTLE_MS)
+                val after = backend.snapshot()?.system?.memAvailableKb
+                val change = if (before != null && after != null) {
+                    " Available RAM: ${Format.memory(before)} → ${Format.memory(after)}."
+                } else {
+                    ""
+                }
+                val failures = if (failed > 0) " $failed couldn't be stopped." else ""
+                _messages.send("Stopped $stopped cached ${if (stopped == 1) "app" else "apps"}.$change$failures")
+                // Refresh the RAM breakdown so it shows the result.
+                maybeMeasureMeminfo(SystemClock.elapsedRealtime(), force = true)
+            } finally {
+                _bulkStopping.value = false
             }
         }
     }
@@ -424,5 +542,7 @@ class MonitorViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
         const val FIRST_INTERVAL_MS = 700L
         const val PSS_INTERVAL_MS = 30_000L
+        const val RAM_SUMMARY_INTERVAL_MS = 60_000L
+        const val BULK_SETTLE_MS = 3_000L
     }
 }
