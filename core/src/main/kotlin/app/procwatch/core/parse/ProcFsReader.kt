@@ -1,5 +1,6 @@
 package app.procwatch.core.parse
 
+import app.procwatch.core.model.OOM_ADJ_UNKNOWN
 import app.procwatch.core.model.RawProcess
 import app.procwatch.core.model.RawSnapshot
 import app.procwatch.core.model.SystemStats
@@ -48,6 +49,7 @@ class ProcFsReader(private val root: File = File("/proc")) {
             rssKb = status.rssKb,
             swapKb = status.swapKb,
             isKernelThread = false,
+            oomAdj = readText(File(dir, "oom_score_adj"))?.trim()?.toIntOrNull() ?: OOM_ADJ_UNKNOWN,
         )
     }
 

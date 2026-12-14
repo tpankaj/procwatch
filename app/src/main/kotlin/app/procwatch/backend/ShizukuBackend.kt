@@ -9,6 +9,7 @@ import android.os.RemoteException
 import android.util.Log
 import app.procwatch.BuildConfig
 import app.procwatch.IProcService
+import app.procwatch.core.kill.StopAction
 import app.procwatch.core.model.RawSnapshot
 import app.procwatch.ipc.ProcService
 import kotlinx.coroutines.Dispatchers
@@ -125,6 +126,21 @@ class ShizukuBackend(private val context: Context) {
         } catch (e: RemoteException) {
             Log.w(TAG, "snapshot failed", e)
             null
+        }
+    }
+
+    /** Stops [packageName] for [userId]. Returns null on success, else an error message. */
+    suspend fun stopApp(packageName: String, userId: Int, action: StopAction): String? = withContext(Dispatchers.IO) {
+        val s = service ?: return@withContext "Shizuku isn't connected"
+        val verb = when (action) {
+            StopAction.STOP_BACKGROUND -> "kill"
+            StopAction.FORCE_STOP -> "force-stop"
+        }
+        try {
+            s.am(verb, packageName, userId)
+        } catch (e: Exception) {
+            Log.w(TAG, "am $verb failed", e)
+            e.message ?: e.javaClass.simpleName
         }
     }
 

@@ -1,6 +1,8 @@
 package app.procwatch.core.aggregate
 
 import app.procwatch.core.calc.ProcessUsage
+import app.procwatch.core.model.OOM_ADJ_UNKNOWN
+import app.procwatch.core.model.ProcState
 
 enum class GroupKind { APP, SYSTEM_PROCESS, KERNEL }
 
@@ -22,6 +24,23 @@ data class UsageGroup(
     val cpuPercent: Double = processes.sumOf { it.cpuPercent }
     val rssKb: Long = processes.sumOf { it.process.rssKb }
     val cpuTicks: Long = processes.sumOf { it.process.cpuTicks }
+
+    /** The most important state among the group's processes. */
+    val state: ProcState = when (kind) {
+        GroupKind.KERNEL -> ProcState.KERNEL
+        GroupKind.SYSTEM_PROCESS -> ProcState.SYSTEM
+        GroupKind.APP -> processes.map { it.process.oomAdj }.filter { it != OOM_ADJ_UNKNOWN }.minOrNull()
+            ?.let(ProcState::fromAdj) ?: ProcState.UNKNOWN
+    }
+
+    /** Uses no CPU right now and is either cached or a system process: hidden by "Hide idle". */
+    val isIdle: Boolean
+        get() = cpuPercent < IDLE_CPU_PERCENT &&
+            (kind != GroupKind.APP || state == ProcState.CACHED || state == ProcState.UNKNOWN)
+
+    companion object {
+        const val IDLE_CPU_PERCENT = 0.1
+    }
 }
 
 /** Groups processes into one row per app; non-app processes stay one row each; kernel threads share one row. */

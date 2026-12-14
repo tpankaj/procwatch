@@ -29,6 +29,7 @@ class SnapshotParcel(val snapshot: RawSnapshot) : Parcelable {
         dest.writeLongArray(LongArray(ps.size) { ps[it].rssKb })
         dest.writeLongArray(LongArray(ps.size) { ps[it].swapKb })
         dest.writeBooleanArray(BooleanArray(ps.size) { ps[it].isKernelThread })
+        dest.writeIntArray(IntArray(ps.size) { ps[it].oomAdj })
         dest.writeStringArray(Array(ps.size) { ps[it].name })
     }
 
@@ -47,9 +48,10 @@ class SnapshotParcel(val snapshot: RawSnapshot) : Parcelable {
                 val rss = src.createLongArray()!!
                 val swap = src.createLongArray()!!
                 val kthread = src.createBooleanArray()!!
+                val adj = src.createIntArray()!!
                 val names = src.createStringArray()!!
                 val processes = List(n) {
-                    RawProcess(pid[it], ppid[it], uid[it], names[it], start[it], ticks[it], rss[it], swap[it], kthread[it])
+                    RawProcess(pid[it], ppid[it], uid[it], names[it], start[it], ticks[it], rss[it], swap[it], kthread[it], adj[it])
                 }
                 return SnapshotParcel(RawSnapshot(system, processes))
             }

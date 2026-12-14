@@ -39,5 +39,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // The user may have just started Shizuku or changed its permission in another app.
         viewModel.refreshShizuku()
+        // Default apps (launcher, keyboard…) may have changed while we were away.
+        viewModel.refreshRoles()
     }
 }

@@ -1,0 +1,44 @@
+package app.procwatch.data
+
+import android.content.Context
+import androidx.core.content.edit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+data class Settings(
+    val neverKill: Set<String> = emptySet(),
+    val hideIdle: Boolean = true,
+    /** Ask before stopping apps you installed (system apps always ask). */
+    val confirmKillable: Boolean = true,
+)
+
+/** Small key-value settings in SharedPreferences, exposed as a StateFlow. */
+class SettingsStore(context: Context) {
+    private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val _settings = MutableStateFlow(load())
+    val settings: StateFlow<Settings> = _settings.asStateFlow()
+
+    private fun load() = Settings(
+        neverKill = prefs.getStringSet(KEY_NEVER_KILL, emptySet())!!.toSet(),
+        hideIdle = prefs.getBoolean(KEY_HIDE_IDLE, true),
+        confirmKillable = prefs.getBoolean(KEY_CONFIRM, true),
+    )
+
+    @Synchronized
+    fun update(change: (Settings) -> Settings) {
+        val s = change(_settings.value)
+        prefs.edit {
+            putStringSet(KEY_NEVER_KILL, s.neverKill)
+            putBoolean(KEY_HIDE_IDLE, s.hideIdle)
+            putBoolean(KEY_CONFIRM, s.confirmKillable)
+        }
+        _settings.value = s
+    }
+
+    private companion object {
+        const val KEY_NEVER_KILL = "never_kill"
+        const val KEY_HIDE_IDLE = "hide_idle"
+        const val KEY_CONFIRM = "confirm_killable"
+    }
+}

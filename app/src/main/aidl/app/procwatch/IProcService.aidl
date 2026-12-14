@@ -10,4 +10,8 @@ interface IProcService {
     SnapshotParcel snapshot() = 1;
 
     int serviceUid() = 2;
+
+    // Runs `am <verb> --user <userId> <packageName>`; verb is "force-stop" or "kill".
+    // Returns null on success, otherwise the error output.
+    String am(String verb, String packageName, int userId) = 3;
 }

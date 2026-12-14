@@ -1,6 +1,7 @@
 package app.procwatch.ui
 
 import android.app.Application
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.procwatch.ProcWatchApp
@@ -9,9 +10,21 @@ import app.procwatch.core.aggregate.Aggregator
 import app.procwatch.core.aggregate.GroupKind
 import app.procwatch.core.aggregate.UsageGroup
 import app.procwatch.core.calc.CpuTracker
+import app.procwatch.core.classify.Classification
+import app.procwatch.core.classify.DeviceRoles
+import app.procwatch.core.classify.EssentialClassifier
+import app.procwatch.core.classify.Tier
+import app.procwatch.core.kill.KillTracker
+import app.procwatch.core.kill.StopAction
+import app.procwatch.core.kill.StopOutcome
+import app.procwatch.core.kill.StopRecord
 import app.procwatch.core.model.SystemStats
+import app.procwatch.core.model.TICKS_PER_SECOND
+import app.procwatch.data.RolesLoader
+import app.procwatch.data.Settings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,8 +37,11 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class SortBy { CPU, MEMORY, NAME }
 enum class Filter { ALL, APPS, SYSTEM }
@@ -37,32 +53,53 @@ data class Controls(
     val expanded: Set<String> = emptySet(),
 )
 
+/** One group as shown in the list, with what the user may do to it. */
+data class GroupUi(
+    val group: UsageGroup,
+    val classification: Classification,
+    val stop: StopRecord?,
+)
+
 /** One processed sample: device totals plus every group, before sorting/filtering. */
 data class Measurement(
     val system: SystemStats,
     val deviceCpuPercent: Double?,
-    val groups: List<UsageGroup>,
+    val groups: List<GroupUi>,
     val processCount: Int,
     val isFirst: Boolean,
 )
 
 data class MonitorUi(
     val measurement: Measurement?,
-    val visibleGroups: List<UsageGroup>,
-    val controls: Controls,
+    val visibleGroups: List<GroupUi>,
+    val hiddenIdleCount: Int,
 )
+
+/** A stop the user asked for that needs confirming first. */
+data class PendingStop(val group: GroupUi, val action: StopAction)
 
 class MonitorViewModel(app: Application) : AndroidViewModel(app) {
     private val procWatch = app as ProcWatchApp
     private val backend = procWatch.backend
+    private val settingsStore = procWatch.settings
     val packages = procWatch.packages
 
     val status: StateFlow<ShizukuStatus> = backend.status
+    val settings: StateFlow<Settings> = settingsStore.settings
 
     private val controls = MutableStateFlow(Controls())
 
     /** Read directly by inputs (e.g. the search field) so typing never waits on a sample. */
     val controlState: StateFlow<Controls> = controls
+
+    private val _pendingStop = MutableStateFlow<PendingStop?>(null)
+    val pendingStop: StateFlow<PendingStop?> = _pendingStop
+
+    private val _messages = Channel<String>(Channel.BUFFERED)
+    val messages: Flow<String> = _messages.receiveAsFlow()
+
+    @Volatile private var roles: DeviceRoles = DeviceRoles(self = app.packageName)
+    private val killTracker = KillTracker()
 
     /**
      * Samples only while the screen is subscribed (WhileSubscribed), so nothing runs while the
@@ -74,11 +111,21 @@ class MonitorViewModel(app: Application) : AndroidViewModel(app) {
         .distinctUntilChanged()
         .flatMapLatest { ready -> if (ready) sampleLoop() else flowOf(null) }
 
-    val ui: StateFlow<MonitorUi> = combine(measurements, controls) { m, c ->
-        MonitorUi(m, m?.let { present(it.groups, c) } ?: emptyList(), c)
+    val ui: StateFlow<MonitorUi> = combine(measurements, controls, settings) { m, c, s ->
+        if (m == null) {
+            MonitorUi(null, emptyList(), 0)
+        } else {
+            val filtered = filter(m.groups, c)
+            val visible = if (s.hideIdle && c.query.isBlank()) filtered.filterNot { it.group.isIdle } else filtered
+            MonitorUi(m, sort(visible, c.sort), filtered.size - visible.size)
+        }
     }
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MonitorUi(null, emptyList(), Controls()))
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MonitorUi(null, emptyList(), 0))
+
+    init {
+        refreshRoles()
+    }
 
     private fun sampleLoop(): Flow<Measurement> = flow {
         val tracker = CpuTracker()
@@ -88,7 +135,9 @@ class MonitorViewModel(app: Application) : AndroidViewModel(app) {
             if (raw != null) {
                 val sample = tracker.update(raw)
                 val groups = Aggregator.group(sample.processes, packages)
-                emit(Measurement(sample.system, sample.deviceCpuPercent, groups, raw.processes.size, sample.isFirst))
+                val changes = synchronized(killTracker) { killTracker.update(groups) }
+                changes.forEach { report(it) }
+                emit(Measurement(sample.system, sample.deviceCpuPercent, decorate(groups), raw.processes.size, sample.isFirst))
             }
             // Take the second sample quickly so CPU % appears without a long wait.
             delay(if (first) FIRST_INTERVAL_MS else INTERVAL_MS)
@@ -96,39 +145,109 @@ class MonitorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }.flowOn(Dispatchers.Default)
 
-    private fun present(groups: List<UsageGroup>, c: Controls): List<UsageGroup> {
-        val q = c.query.trim()
-        return groups
-            .filter {
-                when (c.filter) {
-                    Filter.ALL -> true
-                    Filter.APPS -> it.kind == GroupKind.APP
-                    Filter.SYSTEM -> it.kind != GroupKind.APP
-                }
-            }
-            .filter {
-                q.isEmpty() || it.label.contains(q, ignoreCase = true) ||
-                    it.packageName?.contains(q, ignoreCase = true) == true ||
-                    it.processes.any { p -> p.process.name.contains(q, ignoreCase = true) }
-            }
-            .sortedWith(
-                when (c.sort) {
-                    SortBy.CPU -> compareByDescending<UsageGroup> { it.cpuPercent }.thenByDescending { it.rssKb }
-                    SortBy.MEMORY -> compareByDescending { it.rssKb }
-                    SortBy.NAME -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.label }
-                },
+    private fun decorate(groups: List<UsageGroup>): List<GroupUi> {
+        val neverKill = settings.value.neverKill
+        val stops = synchronized(killTracker) { killTracker.all.toMap() }
+        return groups.map { g ->
+            val facts = g.packageName?.let(packages::facts)
+            GroupUi(
+                group = g,
+                classification = EssentialClassifier.classify(g.kind, facts, g.state, roles, neverKill),
+                stop = g.packageName?.let(stops::get),
             )
+        }
     }
+
+    private fun report(rec: StopRecord) {
+        val label = packages.label(rec.packageName)
+        val text = when (val o = rec.outcome) {
+            is StopOutcome.Restarted -> "$label started again ${o.afterSeconds} s after being stopped"
+            StopOutcome.Survived -> "$label is still running: Android kept it alive. Try Force stop."
+            StopOutcome.Gone, StopOutcome.Pending -> return
+        }
+        _messages.trySend(text)
+    }
+
+    private fun filter(groups: List<GroupUi>, c: Controls): List<GroupUi> {
+        val q = c.query.trim()
+        return groups.filter { gu ->
+            val g = gu.group
+            val kindOk = when (c.filter) {
+                Filter.ALL -> true
+                Filter.APPS -> g.kind == GroupKind.APP
+                Filter.SYSTEM -> g.kind != GroupKind.APP
+            }
+            kindOk && (
+                q.isEmpty() || g.label.contains(q, ignoreCase = true) ||
+                    g.packageName?.contains(q, ignoreCase = true) == true ||
+                    g.processes.any { p -> p.process.name.contains(q, ignoreCase = true) }
+                )
+        }
+    }
+
+    private fun sort(groups: List<GroupUi>, sort: SortBy): List<GroupUi> = groups.sortedWith(
+        when (sort) {
+            SortBy.CPU -> compareByDescending<GroupUi> { it.group.cpuPercent }.thenByDescending { it.group.rssKb }
+            SortBy.MEMORY -> compareByDescending { it.group.rssKb }
+            SortBy.NAME -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.group.label }
+        },
+    )
 
     fun setSort(sort: SortBy) = controls.update { it.copy(sort = sort) }
     fun setFilter(filter: Filter) = controls.update { it.copy(filter = filter) }
     fun setQuery(query: String) = controls.update { it.copy(query = query) }
+    fun setHideIdle(hide: Boolean) = settingsStore.update { it.copy(hideIdle = hide) }
     fun toggleExpanded(key: String) = controls.update {
         it.copy(expanded = if (key in it.expanded) it.expanded - key else it.expanded + key)
     }
 
+    fun setNeverKill(packageName: String, never: Boolean) = settingsStore.update {
+        it.copy(neverKill = if (never) it.neverKill + packageName else it.neverKill - packageName)
+    }
+
+    /** Asks for confirmation when needed, otherwise stops right away. */
+    fun requestStop(group: GroupUi, action: StopAction) {
+        if (!group.classification.canStop) return
+        val mustConfirm = group.classification.tier != Tier.KILLABLE || settings.value.confirmKillable
+        if (mustConfirm) _pendingStop.value = PendingStop(group, action) else stop(group, action)
+    }
+
+    fun confirmStop() {
+        val p = _pendingStop.value ?: return
+        _pendingStop.value = null
+        stop(p.group, p.action)
+    }
+
+    fun cancelStop() {
+        _pendingStop.value = null
+    }
+
+    private fun stop(gu: GroupUi, action: StopAction) {
+        val g = gu.group
+        val pkg = g.packageName ?: return
+        // Re-check at the moment of stopping: never act on a protected app.
+        if (!gu.classification.canStop) return
+        viewModelScope.launch {
+            val userId = g.processes.first().process.uid / 100_000
+            val error = backend.stopApp(pkg, userId, action)
+            if (error == null) {
+                val nowTicks = SystemClock.elapsedRealtime() * TICKS_PER_SECOND / 1000
+                synchronized(killTracker) { killTracker.recordStop(g, action, nowTicks) }
+                _messages.send(if (action == StopAction.FORCE_STOP) "Force-stopped ${g.label}" else "Stopped ${g.label}")
+            } else {
+                _messages.send("Couldn't stop ${g.label}: $error")
+            }
+        }
+    }
+
     fun refreshShizuku() = backend.refresh()
     fun requestPermission() = backend.requestPermission()
+
+    fun refreshRoles() {
+        viewModelScope.launch {
+            roles = withContext(Dispatchers.IO) { RolesLoader.load(getApplication()) }
+        }
+    }
 
     private companion object {
         const val FIRST_INTERVAL_MS = 700L

@@ -22,7 +22,11 @@ data class RawProcess(
     val rssKb: Long,
     val swapKb: Long,
     val isKernelThread: Boolean,
+    /** /proc/<pid>/oom_score_adj: Android's importance ranking for the process (see [ProcState]). */
+    val oomAdj: Int = OOM_ADJ_UNKNOWN,
 )
+
+const val OOM_ADJ_UNKNOWN = Int.MIN_VALUE
 
 data class RawSnapshot(
     val system: SystemStats,

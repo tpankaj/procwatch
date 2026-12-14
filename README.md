@@ -12,7 +12,16 @@ Phase 0–1 (read-only monitor) is done:
 - Total CPU time of each running process since it started
 - Samples every 2 s, only while the app is on screen
 
-Not yet: stopping apps (Phase 2), the History tab and PSS memory (Phase 3), settings (Phase 4).
+Phase 2 (stopping apps) is done:
+- Each app shows what Android is doing with it (on screen, active in background, background service,
+  recently used, cached/idle), read from each process's `oom_score_adj`
+- "Hide idle" (on by default) hides cached apps and system processes that use no CPU
+- Tap an app → **Stop** (`am kill`) or **Force stop** (`am force-stop`), with a confirmation that says what
+  will happen; afterwards the app reports whether it really went away or started again on its own
+- Kill protection: core system processes, persistent apps, your launcher, keyboard, dialer, SMS app,
+  accessibility services, device admins, live wallpaper, Shizuku and a list of Pixel system pieces can't
+  be stopped; Google Play services, other system apps and anything on screen or playing need a confirmation
+- Your own "Never kill" list
 
 ## Install on the phone
 
