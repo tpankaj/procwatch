@@ -50,6 +50,16 @@ object Format {
         }
     }
 
+    /** "just now", "14 min ago", "3 h 05 min ago"; older than a day falls back to [since]. */
+    fun ago(epochMs: Long, nowMs: Long = System.currentTimeMillis()): String {
+        val s = (nowMs - epochMs) / 1000
+        return when {
+            s < 60 -> "just now"
+            s < 24 * 3600 -> "${seconds(s)} ago"
+            else -> since(epochMs, nowMs)
+        }
+    }
+
     /** Android-style uid name: 10045 -> "u0_a45", 1000 -> "1000". */
     fun uid(uid: Int): String {
         val user = uid / 100_000

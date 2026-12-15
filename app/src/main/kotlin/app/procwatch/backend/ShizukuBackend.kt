@@ -1,5 +1,7 @@
 package app.procwatch.backend
 
+import app.procwatch.core.parse.ProcStart
+import app.procwatch.core.parse.ProcStartParser
 import android.content.ComponentName
 import android.content.Context
 import android.content.ServiceConnection
@@ -166,6 +168,22 @@ class ShizukuBackend(private val context: Context) {
             }
         } catch (e: Exception) {
             Log.w(TAG, "dumpsys ${args.joinToString(" ")} failed", e)
+            null
+        }
+    }
+
+    /** Every process start in Android's event log (oldest first), or null if it couldn't be read. */
+    suspend fun procStarts(): List<ProcStart>? = procStartLog()?.let(ProcStartParser::parse)
+
+    /** The raw am_proc_start lines of Android's event log, or null if they couldn't be read. */
+    suspend fun procStartLog(): String? = withContext(Dispatchers.IO) {
+        val s = service ?: return@withContext null
+        try {
+            ParcelFileDescriptor.AutoCloseInputStream(s.procStartLog()).use { input ->
+                String(input.readNBytes(MAX_DUMPSYS_BYTES), Charsets.UTF_8)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "reading process starts failed", e)
             null
         }
     }

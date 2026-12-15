@@ -18,4 +18,8 @@ interface IProcService {
     // Streams the output of `dumpsys <args>`; args[0] must be meminfo, batterystats or procstats.
     // A pipe is used because these reports can be larger than a binder transaction allows.
     ParcelFileDescriptor dumpsys(in String[] args) = 4;
+
+    // Streams the am_proc_start lines of Android's event log (`logcat -b events -d`): when each
+    // process was started and why. Read-only; nothing else from the log is returned.
+    ParcelFileDescriptor procStartLog() = 5;
 }

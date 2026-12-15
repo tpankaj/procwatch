@@ -28,6 +28,8 @@ Personal, sideloaded app for a Pixel 9 Pro (Android 14+). Design and roadmap: [P
 - Device CPU, RAM and zRAM, with charts of the last 15 minutes while open
 - **Where your RAM is**: Android's own breakdown, including memory no app owns: apps in use,
   cached apps, kernel, GPU/drivers/untracked, compressed swap, RAM reserved at boot, file cache, free
+- **Why it started** (app detail): when Android started the app's processes in the last hours and
+  why (push message, account sync, another app reading its data, ...), from Android's own log
 - **Free up RAM**: pick cached apps to stop from a checklist (only apps of 200 MB or more start
   ticked; system apps, Play services, protected and never-kill apps are never offered)
 - Sort by CPU / memory / name, filter apps vs. system, search

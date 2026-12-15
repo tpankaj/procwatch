@@ -1,5 +1,8 @@
 package app.procwatch
 
+import app.procwatch.core.parse.ProcStartParser
+import app.procwatch.ui.DetailStarts
+import app.procwatch.ui.StartsCard
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -266,6 +269,21 @@ class ScreenshotTest {
             val targets = m.stoppableCached
             val selected = targets.filter { it.memoryKb >= BULK_PRESELECT_KB }.mapNotNull { it.group.packageName }.toSet()
             BulkStopDialog(PendingBulkStop(targets, selected, 1), {}, {}, {}, {})
+        }
+    }
+
+    @Test fun whyStarted() {
+        val now = System.currentTimeMillis()
+        val log = listOf(
+            "${(now - 14 * 60_000) / 1000}.000 1523 1600 I am_proc_start: [0,7101,10510,com.reddit.frontpage,broadcast,{com.reddit.frontpage/com.google.firebase.iid.FirebaseInstanceIdReceiver}]",
+            "${(now - 31 * 60_000) / 1000}.000 1523 1600 I am_proc_start: [0,7050,10510,com.reddit.frontpage,content provider,{com.reddit.frontpage/com.reddit.data.SearchSuggestionsProvider}]",
+            "${(now - 47 * 60_000) / 1000}.000 1523 1600 I am_proc_start: [0,6990,10510,com.reddit.frontpage,broadcast,{com.reddit.frontpage/com.google.firebase.iid.FirebaseInstanceIdReceiver}]",
+            "${(now - 3 * 3600_000) / 1000}.000 1523 1600 I am_proc_start: [0,6000,10510,com.reddit.frontpage:sync,service,{com.reddit.frontpage/com.reddit.sync.SyncService}]",
+        ).joinToString("\n")
+        val starts = ProcStartParser.parse(log) // already newest first, as the view model gives it
+        val state = DetailStarts.Done(starts, now - 9 * 3600_000)
+        shoot("13-why-started") {
+            Column(Modifier.verticalScroll(rememberScrollState())) { StartsCard(state, running = true) {} }
         }
     }
 

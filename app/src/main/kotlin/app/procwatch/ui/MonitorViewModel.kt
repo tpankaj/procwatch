@@ -24,6 +24,7 @@ import app.procwatch.core.model.SystemStats
 import app.procwatch.core.history.HistoryBuffer
 import app.procwatch.core.parse.MemoryBreakdown
 import app.procwatch.core.parse.MeminfoParser
+import app.procwatch.core.parse.ProcStart
 import app.procwatch.core.parse.RamSummary
 import app.procwatch.core.waste.WasteDetector
 import app.procwatch.core.waste.WasteReason
@@ -120,6 +121,17 @@ sealed interface DetailMemory {
     data class Failed(val message: String) : DetailMemory
 }
 
+/** When and why an app's processes were started, from Android's event log. */
+sealed interface DetailStarts {
+    data object Loading : DetailStarts
+    /**
+     * [starts] are this app's, newest first. [logSinceMs] is the oldest start of any app in the
+     * log: how far back Android's log reaches.
+     */
+    data class Done(val starts: List<ProcStart>, val logSinceMs: Long?) : DetailStarts
+    data class Failed(val message: String) : DetailStarts
+}
+
 data class MonitorUi(
     val measurement: Measurement?,
     val visibleGroups: List<GroupUi>,
@@ -175,6 +187,8 @@ class MonitorViewModel(app: Application) : AndroidViewModel(app) {
     val limitedMode: StateFlow<Boolean> = _limitedMode
     private val _detailMemory = MutableStateFlow<DetailMemory>(DetailMemory.Idle)
     val detailMemory: StateFlow<DetailMemory> = _detailMemory
+    private val _detailStarts = MutableStateFlow<DetailStarts>(DetailStarts.Loading)
+    val detailStarts: StateFlow<DetailStarts> = _detailStarts
 
     val history = HistoryBuffer()
     @Volatile private var pssByPid: Map<Int, Long> = emptyMap()
@@ -493,6 +507,22 @@ class MonitorViewModel(app: Application) : AndroidViewModel(app) {
                 DetailMemory.Done(total, measured)
             } else {
                 DetailMemory.Failed("Android didn't report memory details for this app.")
+            }
+        }
+    }
+
+    /** Reads Android's event log and keeps the process starts of [packageName]. */
+    fun loadStarts(packageName: String) {
+        _detailStarts.value = DetailStarts.Loading
+        viewModelScope.launch {
+            val all = backend.procStarts()
+            _detailStarts.value = if (all == null) {
+                DetailStarts.Failed("Couldn't read Android's log. Is Shizuku still running?")
+            } else {
+                DetailStarts.Done(
+                    starts = all.filter { it.packageName == packageName }.asReversed(),
+                    logSinceMs = all.firstNotNullOfOrNull { it.timeMs },
+                )
             }
         }
     }

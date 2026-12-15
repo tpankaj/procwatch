@@ -31,6 +31,7 @@ object Diagnostics {
 
         val meminfo = backend.dumpsys("meminfo")
         out.appendLine("\n== meminfo: ${meminfo?.let { MeminfoParser.parsePssByProcess(it).size } ?: "failed"} processes with PSS parsed")
+        out.appendLine("ram summary: ${meminfo?.let { MeminfoParser.parseRamSummary(it) } ?: "not parsed"}")
         meminfo?.let { out.appendLine(it.take(RAW_LIMIT)) }
 
         if (sampleAppPid != null) {
@@ -51,5 +52,11 @@ object Diagnostics {
         val procstats = backend.dumpsys("procstats", "--hours", "3")
         out.appendLine("\n== procstats --hours 3: ${procstats?.let { ProcStatsParser.parse(it).apps.size } ?: "failed"} packages parsed")
         procstats?.let { out.appendLine(it.take(RAW_LIMIT)) }
+
+        // Process starts carry only package and class names, no personal data.
+        val startLog = backend.procStartLog()
+        val starts = startLog?.let { app.procwatch.core.parse.ProcStartParser.parse(it) }
+        out.appendLine("\n== am_proc_start: ${startLog?.lines()?.count { it.isNotBlank() } ?: "failed"} lines, ${starts?.size} parsed, ${starts?.count { it.timeMs == null } ?: 0} without time")
+        startLog?.lines()?.takeLast(40)?.forEach { out.appendLine(it) }
     }
 }

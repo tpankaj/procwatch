@@ -59,6 +59,31 @@ class ProcService : IProcService.Stub() {
         return read
     }
 
+    override fun procStartLog(): ParcelFileDescriptor {
+        val process = ProcessBuilder(
+            "/system/bin/logcat", "-b", "events", "-d", "-v", "epoch", "am_proc_start:I", "*:S",
+        ).redirectErrorStream(true).start()
+        val (read, write) = ParcelFileDescriptor.createPipe()
+        thread(name = "logcat-proc-start", isDaemon = true) {
+            try {
+                ParcelFileDescriptor.AutoCloseOutputStream(write).bufferedWriter().use { out ->
+                    // Pass on only process-start lines, even if the filter above was ignored.
+                    process.inputStream.bufferedReader().forEachLine { line ->
+                        if (line.contains("am_proc_start")) {
+                            out.write(line)
+                            out.newLine()
+                        }
+                    }
+                }
+            } catch (_: IOException) {
+                // The reader went away; nothing to do.
+            } finally {
+                process.destroy()
+            }
+        }
+        return read
+    }
+
     private companion object {
         val DUMPSYS_SERVICES = setOf("meminfo", "batterystats", "procstats")
         val DUMPSYS_ARG = Regex("^[A-Za-z0-9_.:-]+$")

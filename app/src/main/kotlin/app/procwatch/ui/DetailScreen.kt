@@ -1,5 +1,7 @@
 package app.procwatch.ui
 
+import app.procwatch.core.parse.ProcStart
+import app.procwatch.core.parse.StartReasons
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
@@ -68,10 +70,13 @@ fun DetailScreen(
     val cpuHistory by historyViewModel.cpu.collectAsStateWithLifecycle()
     val memHistory by historyViewModel.memory.collectAsStateWithLifecycle()
     val detailMemory by viewModel.detailMemory.collectAsStateWithLifecycle()
+    val detailStarts by viewModel.detailStarts.collectAsStateWithLifecycle()
+    val isApp = gu?.group?.kind == GroupKind.APP || (gu == null && packageName != null)
     LaunchedEffect(key) {
         if (packageName != null) {
             historyViewModel.loadCpu()
             historyViewModel.loadMemory(24)
+            if (isApp) viewModel.loadStarts(packageName)
         }
     }
     val context = LocalContext.current
@@ -111,6 +116,9 @@ fun DetailScreen(
                 val (liveGroup, sample) = current
                 item(key = "waste") { Column(Modifier.padding(horizontal = 16.dp)) { WasteLines(liveGroup.waste) } }
                 item(key = "now") { LiveCard(liveGroup, sample, viewModel) }
+            }
+            if (packageName != null && isApp) {
+                item(key = "starts") { StartsCard(detailStarts, live != null) { viewModel.loadStarts(packageName) } }
             }
             if (packageName != null) {
                 item(key = "recorded") { RecordedCard(appUid, packageName, cpuHistory, memHistory[24] ?: Load.Idle) }
@@ -270,3 +278,98 @@ fun Stat(label: String, value: String, bold: Boolean = false) {
         Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal)
     }
 }
+
+/** When and why Android started this app's processes, from its event log. */
+@Composable
+fun StartsCard(state: DetailStarts, running: Boolean, onRefresh: () -> Unit) {
+    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Why it started", style = MaterialTheme.typography.titleSmall)
+            when (state) {
+                DetailStarts.Loading -> CircularProgressIndicator()
+                is DetailStarts.Failed -> {
+                    Text(state.message, style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick = onRefresh) { Text("Try again") }
+                }
+                is DetailStarts.Done -> StartsBody(state, running, onRefresh)
+            }
+        }
+    }
+}
+
+@Composable
+private fun StartsBody(state: DetailStarts.Done, running: Boolean, onRefresh: () -> Unit) {
+    val since = state.logSinceMs?.let { "since ${Format.since(it)}" } ?: "in Android's log"
+    val starts = state.starts
+    if (starts.isEmpty()) {
+        Text(
+            if (running) {
+                "No starts $since. It was started before Android's log begins, so the reason isn't recorded."
+            } else {
+                "Not started $since."
+            },
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    } else {
+        val counts = starts.groupingBy { StartReasons.summaryKey(it) }.eachCount().entries.sortedByDescending { it.value }
+        Text(
+            "Started ${starts.size} ${if (starts.size == 1) "time" else "times"} $since",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+            counts.joinToString("\n") { (k, n) -> "$n × $k" },
+            style = MaterialTheme.typography.bodySmall,
+        )
+        starts.take(MAX_STARTS_SHOWN).forEach { StartRow(it) }
+        if (starts.size > MAX_STARTS_SHOWN) {
+            Text(
+                "+ ${starts.size - MAX_STARTS_SHOWN} earlier",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+    Text(
+        "From Android's own log, which keeps a few hours to a day. It records what was started, not which " +
+            "app asked; causes marked \"likely\" are guesses from the part of the app that was started. " +
+            "Turning off background usage doesn't stop starts caused by other apps or the system; archiving or " +
+            "disabling the app does.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    OutlinedButton(onClick = onRefresh) { Text("Refresh") }
+}
+
+@Composable
+private fun StartRow(s: ProcStart) {
+    val e = StartReasons.explain(s)
+    Column {
+        Row {
+            Text(
+                e.likely?.let { "Likely: $it" } ?: e.reason.replaceFirstChar { it.uppercase() },
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                s.timeMs?.let { Format.ago(it) } ?: "",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        val details = buildList {
+            if (e.likely != null) add("Android: started ${e.reason}")
+            if (s.componentClass.isNotEmpty()) add(s.componentClass.substringAfterLast('.'))
+            if (s.processName != s.packageName) add("process ${s.processName.substringAfter(':')}")
+        }
+        if (details.isNotEmpty()) {
+            Text(
+                details.joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+private const val MAX_STARTS_SHOWN = 8
